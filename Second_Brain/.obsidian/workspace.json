@@ -1,0 +1,196 @@
+{
+  "main": {
+    "id": "3b8eba3be361c897",
+    "type": "split",
+    "children": [
+      {
+        "id": "83440896c79518ad",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "462ffe7abb7e4bb6",
+            "type": "leaf",
+            "state": {
+              "type": "graph",
+              "state": {},
+              "icon": "lucide-git-fork",
+              "title": "Graph view"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "vertical"
+  },
+  "left": {
+    "id": "2908eea1923eca6d",
+    "type": "split",
+    "children": [
+      {
+        "id": "69b099f67bb6f5c0",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "e9a41cc3886ad12f",
+            "type": "leaf",
+            "state": {
+              "type": "file-explorer",
+              "state": {
+                "sortOrder": "alphabetical",
+                "autoReveal": false
+              },
+              "icon": "lucide-folder-closed",
+              "title": "Files"
+            }
+          },
+          {
+            "id": "618dd1b592b73f05",
+            "type": "leaf",
+            "state": {
+              "type": "search",
+              "state": {
+                "query": "",
+                "matchingCase": false,
+                "explainSearch": false,
+                "collapseAll": false,
+                "extraContext": false,
+                "sortOrder": "alphabetical"
+              },
+              "icon": "lucide-search",
+              "title": "Search"
+            }
+          },
+          {
+            "id": "4aa061e95714635e",
+            "type": "leaf",
+            "state": {
+              "type": "bookmarks",
+              "state": {},
+              "icon": "lucide-bookmark",
+              "title": "Bookmarks"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "horizontal",
+    "width": 300
+  },
+  "right": {
+    "id": "11c8386c1793df62",
+    "type": "split",
+    "children": [
+      {
+        "id": "0aec930237da03c4",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "e9630529be6082fe",
+            "type": "leaf",
+            "state": {
+              "type": "backlink",
+              "state": {
+                "collapseAll": true,
+                "extraContext": true,
+                "sortOrder": "alphabetical",
+                "showSearch": false,
+                "searchQuery": "",
+                "backlinkCollapsed": false,
+                "unlinkedCollapsed": true
+              },
+              "icon": "links-coming-in",
+              "title": "Backlinks"
+            }
+          },
+          {
+            "id": "dac3aab9c3014b9d",
+            "type": "leaf",
+            "state": {
+              "type": "outgoing-link",
+              "state": {
+                "linksCollapsed": false,
+                "unlinkedCollapsed": true
+              },
+              "icon": "links-going-out",
+              "title": "Outgoing links"
+            }
+          },
+          {
+            "id": "4b2a58d2aa6ef99c",
+            "type": "leaf",
+            "state": {
+              "type": "tag",
+              "state": {
+                "sortOrder": "frequency",
+                "useHierarchy": true,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-tags",
+              "title": "Tags"
+            }
+          },
+          {
+            "id": "c56f4aa9810d72a8",
+            "type": "leaf",
+            "state": {
+              "type": "all-properties",
+              "state": {
+                "sortOrder": "frequency",
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-archive",
+              "title": "All properties"
+            }
+          },
+          {
+            "id": "5ae66f039d9c3cde",
+            "type": "leaf",
+            "state": {
+              "type": "outline",
+              "state": {
+                "followCursor": false,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-list",
+              "title": "Outline"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "horizontal",
+    "width": 200
+  },
+  "left-ribbon": {
+    "hiddenItems": {
+      "switcher:Open quick switcher": false,
+      "graph:Open graph view": false,
+      "canvas:Create new canvas": false,
+      "daily-notes:Open today's daily note": false,
+      "templates:Insert template": false,
+      "command-palette:Open command palette": false,
+      "bases:Create new base": false
+    }
+  },
+  "active": "462ffe7abb7e4bb6",
+  "lastOpenFiles": [
+    "0_Thinking/Second Brain Methodology.md",
+    "Inbox/NVIDIA AI News.md",
+    "0_Thinking/JARVIS Voice Agent Architecture.md.tmp.11756.55c6bfaa8d1d",
+    "0_Thinking/JARVIS Voice Agent Architecture.md.tmp.11756.a2ef22dcbf5b",
+    "MOC.md.tmp.11756.46d06e12e03d",
+    "0_Thinking/JARVIS Voice Agent Architecture.md",
+    "0_Thinking/Car Financing - Negative Equity Strategies.md",
+    "Auto Loan Pre-Approval Framework.md",
+    "Auto Loan Pre-Approval Framework.md.tmp.33192.08ace0f4c359",
+    "0_Thinking/Car Financing - Negative Equity Strategies.md.tmp.33192.7dc0d7e68ebf",
+    "Projects/Agent-Architecture.md",
+    "Projects",
+    "Inbox/MCP-Test.md",
+    "Inbox",
+    "JARVIS Voice Agent Architecture.md"
+  ]
+}

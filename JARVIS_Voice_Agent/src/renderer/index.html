@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;"
+    />
+    <title>J.A.R.V.I.S.</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <main class="hud">
+      <header class="hud-header">
+        <span class="hud-title">J.A.R.V.I.S.</span>
+        <span class="hud-subtitle">Second Brain Interface</span>
+      </header>
+
+      <section class="hud-core">
+        <div class="state-ring" id="state-ring" data-state="idle">
+          <div class="state-ring-inner"></div>
+          <canvas class="waveform-canvas" id="waveform" width="220" height="220"></canvas>
+        </div>
+        <div class="state-label" id="state-label">IDLE</div>
+      </section>
+
+      <section class="transcript" id="transcript" aria-live="polite"></section>
+
+      <footer class="hud-footer">
+        <form class="text-input-row" id="text-input-form">
+          <input
+            class="text-input"
+            id="text-input"
+            type="text"
+            placeholder="Type a query (mic arrives in M3)…"
+            autocomplete="off"
+          />
+          <button class="text-input-submit" type="submit">Send</button>
+        </form>
+        <button class="talk-button" id="talk-button" disabled>Connecting…</button>
+      </footer>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

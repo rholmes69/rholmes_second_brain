@@ -1,0 +1,11 @@
+node_modules/
+dist/
+out/
+.env
+credentials/
+*.log
+python/.venv/
+python/__pycache__/
+*.tsbuildinfo
+memory/
+scheduler/
