@@ -8,6 +8,11 @@ export interface ConverseResult {
   audio: ArrayBuffer
 }
 
+export interface TextConverseResult {
+  responseText: string
+  audio: ArrayBuffer
+}
+
 export interface ToolCallInfo {
   name: string
   input: unknown
@@ -21,9 +26,9 @@ export interface TranscriptEntry {
 const jarvisApi = {
   converse: (audio: ArrayBuffer): Promise<ConverseResult> => ipcRenderer.invoke('jarvis:converse', audio),
 
-  // M2 scaffold: text in / text out, so the Claude+MCP pipeline can be proven
-  // without audio in the way. Superseded by converse() once M3/M4 land.
-  converseText: (text: string): Promise<string> => ipcRenderer.invoke('jarvis:converse-text', text),
+  // Text in instead of mic, but otherwise the full pipeline -- returns the
+  // reply text plus synthesized speech audio so the HUD can speak it too.
+  converseText: (text: string): Promise<TextConverseResult> => ipcRenderer.invoke('jarvis:converse-text', text),
 
   onState: (callback: (state: VoiceState) => void): void => {
     ipcRenderer.on('jarvis:state', (_event, state: VoiceState) => callback(state))

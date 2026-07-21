@@ -18,6 +18,13 @@ const coreConfigSchema = z.object({
   CLAUDE_MODEL: z.string().min(1, 'CLAUDE_MODEL is required')
 })
 
+// Which TTS backend to use. 'gemini' (default) or 'elevenlabs'. Only the
+// selected provider's config is validated (loaded lazily by tts.ts), so you
+// don't need keys for the one you aren't using.
+const ttsProviderSchema = z.object({
+  TTS_PROVIDER: z.enum(['gemini', 'elevenlabs']).default('gemini')
+})
+
 // TTS: Gemini API (simple API key, no GCP billing/service-account gate --
 // the GCP project's billing account had issues, so this sidesteps it entirely).
 const geminiConfigSchema = z.object({
@@ -26,13 +33,38 @@ const geminiConfigSchema = z.object({
   TTS_VOICE: z.string().min(1).default('Zephyr')
 })
 
+// TTS alternative: ElevenLabs (set TTS_PROVIDER=elevenlabs). Sidesteps the
+// Gemini spend cap and supports instant voice cloning -- ELEVENLABS_VOICE_ID
+// is the cloned/prebuilt voice. Returns MP3, which the browser and Electron
+// players both decode natively, so no WAV wrapping is needed.
+const elevenLabsConfigSchema = z.object({
+  ELEVENLABS_API_KEY: z.string().min(1, 'ELEVENLABS_API_KEY is required'),
+  ELEVENLABS_VOICE_ID: z.string().min(1, 'ELEVENLABS_VOICE_ID is required'),
+  ELEVENLABS_MODEL: z.string().min(1).default('eleven_turbo_v2_5')
+})
+
+// Which STT backend to use. 'whisper' (default, local, private) or 'deepgram'
+// (cloud, no local ML setup -- good for a headless host). Only the selected
+// provider's config is validated, loaded lazily by stt.ts.
+const sttProviderSchema = z.object({
+  STT_PROVIDER: z.enum(['whisper', 'deepgram']).default('whisper')
+})
+
 // STT: local faster-whisper via a persistent Python subprocess -- no cloud
-// dependency or API key at all.
+// dependency or API key at all. Used when STT_PROVIDER=whisper.
 const whisperConfigSchema = z.object({
   WHISPER_MODEL: z.string().min(1).default('large-v3'),
   WHISPER_DEVICE: z.string().min(1).default('auto'),
   WHISPER_COMPUTE: z.string().min(1).default('auto'),
   WHISPER_LANGUAGE: z.string().optional()
+})
+
+// STT alternative: Deepgram cloud (set STT_PROVIDER=deepgram). Sends the audio
+// clip to Deepgram's /v1/listen and reads back the transcript -- no local model
+// or GPU needed, which suits a headless server.
+const deepgramConfigSchema = z.object({
+  DEEPGRAM_API_KEY: z.string().min(1, 'DEEPGRAM_API_KEY is required'),
+  DEEPGRAM_MODEL: z.string().min(1).default('nova-2')
 })
 
 // Scheduler: Python interpreter used to run scheduled Python scripts. Kept
@@ -70,14 +102,20 @@ const teamsConfigSchema = z.object({
 })
 
 export type CoreConfig = z.infer<typeof coreConfigSchema>
+export type TtsProvider = z.infer<typeof ttsProviderSchema>['TTS_PROVIDER']
 export type GeminiConfig = z.infer<typeof geminiConfigSchema>
+export type ElevenLabsConfig = z.infer<typeof elevenLabsConfigSchema>
+export type SttProvider = z.infer<typeof sttProviderSchema>['STT_PROVIDER']
 export type WhisperConfig = z.infer<typeof whisperConfigSchema>
+export type DeepgramConfig = z.infer<typeof deepgramConfigSchema>
 export type SchedulerConfig = z.infer<typeof schedulerConfigSchema>
 export type TeamsConfig = z.infer<typeof teamsConfigSchema>
 
 let cachedCoreConfig: CoreConfig | undefined
 let cachedGeminiConfig: GeminiConfig | undefined
+let cachedElevenLabsConfig: ElevenLabsConfig | undefined
 let cachedWhisperConfig: WhisperConfig | undefined
+let cachedDeepgramConfig: DeepgramConfig | undefined
 let cachedSchedulerConfig: SchedulerConfig | undefined
 let cachedTeamsConfig: TeamsConfig | undefined
 
@@ -101,7 +139,14 @@ export function loadCoreConfig(): CoreConfig {
   return cachedCoreConfig
 }
 
-/** Validates Gemini TTS config. Called when tts.ts is constructed. */
+/** Returns the selected TTS backend ('gemini' by default). */
+export function loadTtsProvider(): TtsProvider {
+  const result = ttsProviderSchema.safeParse(process.env)
+  if (!result.success) reportAndExit(result.error)
+  return result.data.TTS_PROVIDER
+}
+
+/** Validates Gemini TTS config. Called by tts.ts when TTS_PROVIDER=gemini. */
 export function loadGeminiConfig(): GeminiConfig {
   if (cachedGeminiConfig) return cachedGeminiConfig
   const result = geminiConfigSchema.safeParse(process.env)
@@ -110,13 +155,38 @@ export function loadGeminiConfig(): GeminiConfig {
   return cachedGeminiConfig
 }
 
-/** Validates local Whisper config. Called when stt.ts is constructed. */
+/** Validates ElevenLabs TTS config. Called by tts.ts when TTS_PROVIDER=elevenlabs. */
+export function loadElevenLabsConfig(): ElevenLabsConfig {
+  if (cachedElevenLabsConfig) return cachedElevenLabsConfig
+  const result = elevenLabsConfigSchema.safeParse(process.env)
+  if (!result.success) reportAndExit(result.error)
+  cachedElevenLabsConfig = result.data
+  return cachedElevenLabsConfig
+}
+
+/** Returns the selected STT backend ('whisper' by default). */
+export function loadSttProvider(): SttProvider {
+  const result = sttProviderSchema.safeParse(process.env)
+  if (!result.success) reportAndExit(result.error)
+  return result.data.STT_PROVIDER
+}
+
+/** Validates local Whisper config. Called by stt.ts when STT_PROVIDER=whisper. */
 export function loadWhisperConfig(): WhisperConfig {
   if (cachedWhisperConfig) return cachedWhisperConfig
   const result = whisperConfigSchema.safeParse(process.env)
   if (!result.success) reportAndExit(result.error)
   cachedWhisperConfig = result.data
   return cachedWhisperConfig
+}
+
+/** Validates Deepgram STT config. Called by stt.ts when STT_PROVIDER=deepgram. */
+export function loadDeepgramConfig(): DeepgramConfig {
+  if (cachedDeepgramConfig) return cachedDeepgramConfig
+  const result = deepgramConfigSchema.safeParse(process.env)
+  if (!result.success) reportAndExit(result.error)
+  cachedDeepgramConfig = result.data
+  return cachedDeepgramConfig
 }
 
 /** Validates the scheduler's Python path. Called when a Python task is confirmed (scheduler.ts). */

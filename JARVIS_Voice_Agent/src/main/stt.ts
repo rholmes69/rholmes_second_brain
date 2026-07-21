@@ -3,9 +3,15 @@ import { createInterface } from 'readline'
 import { join } from 'path'
 import { mkdtemp, writeFile, rm } from 'fs/promises'
 import { tmpdir } from 'os'
-import { loadWhisperConfig } from './config'
+import { loadWhisperConfig, loadDeepgramConfig, loadSttProvider } from './config'
 
-const PYTHON_PATH = join(__dirname, '../../python/.venv/Scripts/python.exe')
+// venv layout differs by platform: Scripts/python.exe on Windows, bin/python on
+// POSIX. The original hardcoded Windows path broke any non-Windows host.
+const PYTHON_PATH = join(
+  __dirname,
+  '../../python/.venv',
+  process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'
+)
 const SERVER_SCRIPT = join(__dirname, '../../python/whisper_server.py')
 
 let proc: ChildProcessWithoutNullStreams | undefined
@@ -43,7 +49,7 @@ function ensureServer(): Promise<void> {
   return readyPromise
 }
 
-export async function transcribeAudio(audio: Buffer): Promise<string> {
+async function transcribeWithWhisper(audio: Buffer): Promise<string> {
   await ensureServer()
 
   const dir = await mkdtemp(join(tmpdir(), 'jarvis-audio-'))
@@ -62,4 +68,40 @@ export async function transcribeAudio(audio: Buffer): Promise<string> {
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+}
+
+/**
+ * Deepgram cloud STT: POST the raw audio bytes to /v1/listen and read back the
+ * transcript. Content-Type is passed straight through (Deepgram sniffs the
+ * container), so browser webm/opus and mp3 both work. Uses the global fetch --
+ * no SDK dependency.
+ */
+async function transcribeWithDeepgram(audio: Buffer, mimeType?: string): Promise<string> {
+  const config = loadDeepgramConfig()
+  const url = `https://api.deepgram.com/v1/listen?model=${encodeURIComponent(config.DEEPGRAM_MODEL)}&smart_format=true&punctuate=true`
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Token ${config.DEEPGRAM_API_KEY}`,
+      'Content-Type': mimeType || 'audio/webm'
+    },
+    body: new Uint8Array(audio)
+  })
+
+  if (!response.ok) {
+    const detail = await response.text().catch(() => '')
+    throw new Error(`Deepgram transcription failed: ${response.status} ${detail}`)
+  }
+
+  const data = (await response.json()) as {
+    results?: { channels?: Array<{ alternatives?: Array<{ transcript?: string }> }> }
+  }
+  return data.results?.channels?.[0]?.alternatives?.[0]?.transcript ?? ''
+}
+
+/** Transcribes a spoken audio clip via the configured STT provider. */
+export async function transcribeAudio(audio: Buffer, mimeType?: string): Promise<string> {
+  return loadSttProvider() === 'deepgram'
+    ? transcribeWithDeepgram(audio, mimeType)
+    : transcribeWithWhisper(audio)
 }

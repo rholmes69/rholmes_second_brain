@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; connect-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; media-src 'self' blob: data:;"
+    />
+    <title>J.A.R.V.I.S. — Web</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <main class="hud">
+      <header class="hud-header">
+        <span class="hud-title">J.A.R.V.I.S.</span>
+        <span class="hud-subtitle">Second Brain Interface — Web</span>
+        <span class="conn" id="conn" data-connected="false" title="event stream">●</span>
+      </header>
+
+      <section class="hud-core">
+        <div class="state-ring" id="state-ring" data-state="idle">
+          <div class="state-ring-pulse"></div>
+          <div class="state-ring-inner"></div>
+        </div>
+        <div class="state-label" id="state-label">IDLE</div>
+      </section>
+
+      <section class="transcript" id="transcript" aria-live="polite"></section>
+
+      <footer class="hud-footer">
+        <details class="note-capture" id="note-capture">
+          <summary>📝 Paste a note into the vault</summary>
+          <textarea
+            class="note-text"
+            id="note-text"
+            rows="4"
+            placeholder="Paste or type text to file into your vault…"
+          ></textarea>
+          <div class="note-row">
+            <input
+              class="note-target"
+              id="note-target"
+              type="text"
+              value="LLM Wiki"
+              placeholder="Target note"
+              autocomplete="off"
+            />
+            <button class="note-save" id="note-save" type="button">Save to Vault</button>
+          </div>
+          <p class="note-status" id="note-status" aria-live="polite"></p>
+        </details>
+
+        <details class="note-capture" id="doc-upload">
+          <summary>📎 Upload a document to the vault</summary>
+          <label class="doc-drop" id="doc-drop">
+            <input
+              type="file"
+              id="doc-file"
+              hidden
+              accept=".pdf,.docx,.pptx,.xlsx,.odt,.odp,.ods,.rtf,.html,.htm,.epub,.md,.markdown,.txt,.csv,.json"
+            />
+            <span id="doc-drop-label">Choose a file — or drop it here</span>
+          </label>
+          <div class="note-row">
+            <input
+              class="note-target"
+              id="doc-target"
+              type="text"
+              value="Inbox"
+              placeholder="Target folder"
+              autocomplete="off"
+            />
+            <button class="note-save" id="doc-upload-btn" type="button" disabled>Import</button>
+          </div>
+          <p class="note-status" id="doc-status" aria-live="polite"></p>
+          <p class="hint">PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), plus RTF/ODF/EPUB/text. Text is extracted into a note.</p>
+        </details>
+
+        <form class="text-input-row" id="text-input-form">
+          <input
+            class="text-input"
+            id="text-input"
+            type="text"
+            placeholder="Type a query…"
+            autocomplete="off"
+            disabled
+          />
+          <button class="text-input-submit" id="send-button" type="submit" disabled>Send</button>
+        </form>
+        <button class="talk-button" id="talk-button" disabled>Hold to Talk</button>
+        <p class="hint">Hold the button (or press and hold <kbd>Space</kbd>) to speak. Replies are spoken back through your browser.</p>
+      </footer>
+    </main>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

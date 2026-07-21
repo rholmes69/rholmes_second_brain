@@ -11,6 +11,13 @@ JARVIS will decide how to phrase it back to the user.`
 
 export interface SecondBrainAgent {
   consult: (prompt: string, onToolCall?: ToolCallHandler) => Promise<string>
+  // Direct, LLM-free vault access for deterministic bulk operations (e.g.
+  // importing a document's extracted text) -- avoids paying to push large
+  // content through Claude just to have it call write_note. Still routed
+  // through this agent so it remains the sole owner of the MCP bridge.
+  readNote: (notePath: string) => Promise<string>
+  writeNote: (notePath: string, content: string) => Promise<string>
+  appendNote: (notePath: string, content: string) => Promise<string>
   close: () => Promise<void>
 }
 
@@ -36,6 +43,9 @@ export async function createSecondBrainAgent(
       const agent = createToolLoopAgent(client, model, SYSTEM_PROMPT, mcp.tools, mcp.callTool)
       return agent.converse(prompt, onToolCall)
     },
+    readNote: (notePath) => mcp.callTool('read_note', { notePath }),
+    writeNote: (notePath, content) => mcp.callTool('write_note', { notePath, content }),
+    appendNote: (notePath, content) => mcp.callTool('append_note', { notePath, content }),
     close: () => mcp.close()
   }
 }

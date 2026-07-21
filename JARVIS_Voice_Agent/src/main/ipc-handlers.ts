@@ -17,11 +17,12 @@ import { synthesizeSpeech } from './tts'
  * secondBrain/memory/scheduler are constructed once in index.ts and shared
  * with the Teams channel too (see teams-conversations.ts); this function
  * builds its own single ClaudeAgent for the one ongoing voice conversation,
- * separate from Teams' per-conversation agents. 'jarvis:converse-text' is an
- * M2 scaffold to prove this pipeline without audio in the way -- kept
- * alongside 'jarvis:converse' as a debug fallback. 'jarvis:converse' does
- * real mic input via local faster-whisper (M3) and speaks the response via
- * the Gemini TTS API (M4).
+ * separate from Teams' per-conversation agents. 'jarvis:converse-text' takes
+ * typed text instead of mic input but otherwise runs the full pipeline,
+ * including speaking the reply via Gemini TTS -- handy for driving JARVIS
+ * without a mic (e.g. over a remote display). 'jarvis:converse' does real mic
+ * input via local faster-whisper (M3) and speaks the response via the Gemini
+ * TTS API (M4).
  */
 export function registerIpcHandlers(
   window: BrowserWindow,
@@ -44,33 +45,38 @@ export function registerIpcHandlers(
     return responseText
   }
 
-  ipcMain.handle('jarvis:converse-text', async (_event, userText: string) => {
-    const responseText = await runTurn(userText)
-    window.webContents.send('jarvis:state', 'idle')
-    return responseText
-  })
-
-  ipcMain.handle('jarvis:converse', async (_event, audio: ArrayBuffer) => {
-    const transcript = await transcribeAudio(Buffer.from(audio))
-    const responseText = await runTurn(transcript)
-
-    window.webContents.send('jarvis:state', 'speaking')
-
-    // A TTS failure shouldn't blow up an otherwise-successful exchange -- the
-    // text response has already reached the renderer above; fall back to no
-    // audio and log clearly here rather than rejecting the whole IPC call.
-    let speechBuffer = new ArrayBuffer(0)
+  // Synthesize the reply to a playable WAV ArrayBuffer. A TTS failure must not
+  // blow up an otherwise-successful exchange -- the text response has already
+  // reached the renderer -- so fall back to an empty buffer (no audio) and log
+  // clearly rather than rejecting the IPC call. Shared by both the voice path
+  // and the text path so typing into the HUD speaks the reply too.
+  async function synthesizeToArrayBuffer(responseText: string): Promise<ArrayBuffer> {
     try {
       const speech = await synthesizeSpeech(responseText)
-      speechBuffer = speech.buffer.slice(
+      return speech.buffer.slice(
         speech.byteOffset,
         speech.byteOffset + speech.byteLength
       ) as ArrayBuffer
     } catch (error) {
       console.error('Text-to-speech failed:', error)
+      return new ArrayBuffer(0)
     }
-    // Renderer flips state back to 'idle' once playback actually ends (see audio-playback.ts).
+  }
 
+  ipcMain.handle('jarvis:converse-text', async (_event, userText: string) => {
+    const responseText = await runTurn(userText)
+    window.webContents.send('jarvis:state', 'speaking')
+    const audio = await synthesizeToArrayBuffer(responseText)
+    // Renderer flips state back to 'idle' once playback actually ends (see audio-playback.ts).
+    return { responseText, audio }
+  })
+
+  ipcMain.handle('jarvis:converse', async (_event, audio: ArrayBuffer) => {
+    const transcript = await transcribeAudio(Buffer.from(audio))
+    const responseText = await runTurn(transcript)
+    window.webContents.send('jarvis:state', 'speaking')
+    const speechBuffer = await synthesizeToArrayBuffer(responseText)
+    // Renderer flips state back to 'idle' once playback actually ends (see audio-playback.ts).
     return { transcript, responseText, audio: speechBuffer }
   })
 
