@@ -1,5 +1,8 @@
 import { ActivityTypes, TeamsActivityHandler, TurnContext } from 'botbuilder'
 import { TeamsConversationRegistry } from './teams-conversations'
+import { tryFastPaths } from './fast-paths'
+import type { SecondBrainAgent } from './second-brain-agent'
+import type { MemoryAgent } from './memory-agent'
 
 /**
  * v1 scope: group chat only, silent unless explicitly @mentioned. onMessage
@@ -7,7 +10,11 @@ import { TeamsConversationRegistry } from './teams-conversations'
  * constructor) -- verified against the installed botbuilder-core package;
  * ActivityHandler/TeamsActivityHandler don't use method-override dispatch.
  */
-export function createTeamsHandler(registry: TeamsConversationRegistry): TeamsActivityHandler {
+export function createTeamsHandler(
+  registry: TeamsConversationRegistry,
+  secondBrain: SecondBrainAgent,
+  memory: MemoryAgent
+): TeamsActivityHandler {
   const handler = new TeamsActivityHandler()
 
   handler.onMessage(async (context, next) => {
@@ -35,8 +42,17 @@ export function createTeamsHandler(registry: TeamsConversationRegistry): TeamsAc
           // chat, so onToolCall is intentionally not wired up here at all.
           await context.sendActivity({ type: ActivityTypes.Typing })
 
-          const agent = registry.getAgent(activity.conversation.id)
-          const responseText = await agent.converse(cleanText, undefined)
+          // Checked first, same as the web channel (see fast-paths.ts) --
+          // verified live (2026-08-10) that without this, "what can you do?"
+          // sent to Jack in a real Teams group chat got completely
+          // misread by the local Ollama fallback as a request to look up
+          // the user's own phone extension, then spiraled through half a
+          // dozen unproductive tool calls chasing it. Teams has no HUD
+          // transcript to show that happening, so a wrong turn here is
+          // silent and slow instead of just visibly wrong -- worth
+          // shutting the door on for the requests that actually matter.
+          const fastPathText = await tryFastPaths(cleanText, secondBrain, memory)
+          const responseText = fastPathText ?? (await registry.getAgent(activity.conversation.id).converse(cleanText, undefined))
           await context.sendActivity(responseText)
         }
       } catch (error) {

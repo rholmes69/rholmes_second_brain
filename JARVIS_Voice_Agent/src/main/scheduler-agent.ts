@@ -1,5 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk'
-import { createToolLoopAgent, ToolCallHandler } from './agent-loop'
+import { createChatClient } from './llm-client'
+import { createToolLoopAgent, ToolCallHandler, ProviderHandler } from './agent-loop'
 import { proposeTask, confirmTask, listTasks, updateTask, deleteTask, TaskInput } from './scheduler'
 
 const SYSTEM_PROMPT = `You are the Scheduler subagent. You manage scheduled tasks -- Python or PowerShell
@@ -9,8 +10,8 @@ Critical safety rule: a task is real, unsupervised code execution on the user's 
 confirm_task unless the user has explicitly approved that specific task in this conversation. Your
 normal flow is:
 1. propose_task -- stages the task (schedule + full script content) and returns its id. Nothing is
-   scheduled yet. Report the schedule and script back to JARVIS so it can read it back to the user.
-2. Only after explicit user approval (communicated to you by JARVIS in a later consult), call
+   scheduled yet. Report the schedule and script back to Jack so it can read it back to the user.
+2. Only after explicit user approval (communicated to you by Jack in a later consult), call
    confirm_task with that id -- this is what actually writes the script file and registers it with
    Windows Task Scheduler.
 
@@ -18,7 +19,7 @@ Use list_tasks to see what's already scheduled or pending, update_task to change
 (if it was already active, it gets re-registered with the new schedule/script automatically), and
 delete_task to remove one (unregisters it from Task Scheduler if it was active).
 
-You are consulted by JARVIS, not the end user directly -- report back plainly what you did or found.`
+You are consulted by Jack, not the end user directly -- report back plainly what you did or found.`
 
 const TOOLS: Anthropic.Tool[] = [
   {
@@ -111,25 +112,25 @@ const TOOLS: Anthropic.Tool[] = [
 ]
 
 export interface SchedulerAgent {
-  consult: (prompt: string, onToolCall?: ToolCallHandler) => Promise<string>
+  consult: (prompt: string, onToolCall?: ToolCallHandler, onProvider?: ProviderHandler) => Promise<string>
 }
 
 /**
  * Owns all scheduled-task CRUD and Windows Task Scheduler registration
- * exclusively -- JARVIS's own agent never calls propose_task/confirm_task/
+ * exclusively -- Jack's own agent never calls propose_task/confirm_task/
  * etc. directly, only consult_scheduler (see claude-agent.ts). The
  * propose-then-confirm split is the confirmation gate: nothing is actually
  * scheduled until a later consult explicitly confirms it.
  */
 export function createSchedulerAgent(apiKey: string, model: string): SchedulerAgent {
-  const client = new Anthropic({ apiKey })
+  const chatClient = createChatClient(apiKey, model)
 
   return {
-    consult: (prompt, onToolCall) => {
-      // Fresh conversation per consult -- JARVIS owns continuity with the
+    consult: (prompt, onToolCall, onProvider) => {
+      // Fresh conversation per consult -- Jack owns continuity with the
       // end user (including remembering a proposed task's id between the
       // propose and confirm steps, which happen in separate consults).
-      const agent = createToolLoopAgent(client, model, SYSTEM_PROMPT, TOOLS, async (name, input) => {
+      const agent = createToolLoopAgent(chatClient, SYSTEM_PROMPT, TOOLS, async (name, input) => {
         switch (name) {
           case 'propose_task':
             return proposeTask(input as unknown as TaskInput)
@@ -151,7 +152,7 @@ export function createSchedulerAgent(apiKey: string, model: string): SchedulerAg
             throw new Error(`Unknown tool: ${name}`)
         }
       })
-      return agent.converse(prompt, onToolCall)
+      return agent.converse(prompt, onToolCall, onProvider)
     }
   }
 }
