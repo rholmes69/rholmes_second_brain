@@ -15,7 +15,33 @@ const coreConfigSchema = z.object({
     .string()
     .min(1, 'OBSIDIAN_MCP_SERVER_PATH is required')
     .refine(existsSync, 'OBSIDIAN_MCP_SERVER_PATH does not point to an existing path'),
-  CLAUDE_MODEL: z.string().min(1, 'CLAUDE_MODEL is required')
+  CLAUDE_MODEL: z.string().min(1, 'CLAUDE_MODEL is required'),
+  // Optional directory of SKILL.md folders JARVIS can load on demand. Kept
+  // optional and deliberately NOT .refine(existsSync)'d: an unset or missing
+  // path just means no skills are loaded (loadSkills degrades gracefully),
+  // exactly like the optional Teams block -- voice must keep working without it.
+  SKILLS_PATH: z.string().optional()
+})
+
+// LLM fallback: which reasoning engine handles conversations. 'auto'
+// (default) tries Claude first and only falls back to a local Ollama model
+// on a quota/billing error (HTTP 429 or 402) -- i.e. hitting a monthly
+// Anthropic spend cap degrades to local instead of breaking JARVIS outright.
+// 'ollama' forces local-only (skip the doomed Claude round-trip once you
+// already know quota is out); 'anthropic' forces Claude-only, no fallback
+// (lets quota errors surface directly instead of masking them).
+const llmProviderSchema = z.object({
+  LLM_PROVIDER: z.enum(['auto', 'anthropic', 'ollama']).default('auto')
+})
+
+// Local Ollama fallback target. All optional: if unset, 'auto' mode simply
+// has nothing to fall back to and quota errors surface exactly as before
+// this feature existed. Only validated/used at the point a fallback is
+// actually attempted (llm-client.ts), matching the lazy TTS/STT pattern below.
+const ollamaConfigSchema = z.object({
+  OLLAMA_HOST: z.string().optional(),
+  OLLAMA_MODEL: z.string().optional(),
+  OLLAMA_TIMEOUT: z.coerce.number().int().positive().default(60)
 })
 
 // Which TTS backend to use. 'gemini' (default) or 'elevenlabs'. Only the
@@ -101,7 +127,39 @@ const teamsConfigSchema = z.object({
   TEAMS_BOT_PORT: z.coerce.number().int().positive().default(3978)
 })
 
+// Ticketing: connects Jack to the IT Ticketing System via its own MCP server
+// -- a local Python/FastMCP stdio subprocess, same bridge pattern as the
+// Obsidian vault (see mcp-client.ts's connectTicketingMcp). Entirely
+// optional, like Teams: a missing/invalid value here must NOT fail-fast the
+// whole app (see loadTicketingConfig).
+//
+// TICKETING_API_BASE_URL points at 127.0.0.1:18005 on the VM, not the
+// ticketing backend directly -- the office network only permits
+// PC-initiated traffic into the VM's subnet, not the reverse (verified live
+// 2026-08-11: requests from the VM reached the backend and got a 200, but
+// the response never routed back). An SSH reverse tunnel from Roderick's PC
+// (reverse-tunnel-watchdog.ps1, in the ticketing repo's mcp-server folder)
+// forwards the VM's local 18005 back to that PC's 127.0.0.1:8005, so this
+// VM only ever talks to its own loopback.
+const ticketingConfigSchema = z.object({
+  TICKETING_MCP_SERVER_PATH: z
+    .string()
+    .min(1, 'TICKETING_MCP_SERVER_PATH is required')
+    .refine(existsSync, 'TICKETING_MCP_SERVER_PATH does not point to an existing file'),
+  TICKETING_PYTHON_PATH: z
+    .string()
+    .min(1, 'TICKETING_PYTHON_PATH is required')
+    .refine(existsSync, 'TICKETING_PYTHON_PATH does not point to an existing file'),
+  TICKETING_API_BASE_URL: z.string().min(1, 'TICKETING_API_BASE_URL is required'),
+  ENTRA_TENANT_ID: z.string().min(1, 'ENTRA_TENANT_ID is required'),
+  ENTRA_MCP_CLIENT_ID: z.string().min(1, 'ENTRA_MCP_CLIENT_ID is required'),
+  ENTRA_MCP_CLIENT_SECRET: z.string().min(1, 'ENTRA_MCP_CLIENT_SECRET is required'),
+  ENTRA_WEB_APP_CLIENT_ID: z.string().min(1, 'ENTRA_WEB_APP_CLIENT_ID is required')
+})
+
 export type CoreConfig = z.infer<typeof coreConfigSchema>
+export type LlmProvider = z.infer<typeof llmProviderSchema>['LLM_PROVIDER']
+export type OllamaConfig = z.infer<typeof ollamaConfigSchema>
 export type TtsProvider = z.infer<typeof ttsProviderSchema>['TTS_PROVIDER']
 export type GeminiConfig = z.infer<typeof geminiConfigSchema>
 export type ElevenLabsConfig = z.infer<typeof elevenLabsConfigSchema>
@@ -109,14 +167,17 @@ export type SttProvider = z.infer<typeof sttProviderSchema>['STT_PROVIDER']
 export type WhisperConfig = z.infer<typeof whisperConfigSchema>
 export type DeepgramConfig = z.infer<typeof deepgramConfigSchema>
 export type SchedulerConfig = z.infer<typeof schedulerConfigSchema>
+export type TicketingConfig = z.infer<typeof ticketingConfigSchema>
 export type TeamsConfig = z.infer<typeof teamsConfigSchema>
 
 let cachedCoreConfig: CoreConfig | undefined
+let cachedOllamaConfig: OllamaConfig | undefined
 let cachedGeminiConfig: GeminiConfig | undefined
 let cachedElevenLabsConfig: ElevenLabsConfig | undefined
 let cachedWhisperConfig: WhisperConfig | undefined
 let cachedDeepgramConfig: DeepgramConfig | undefined
 let cachedSchedulerConfig: SchedulerConfig | undefined
+let cachedTicketingConfig: TicketingConfig | undefined
 let cachedTeamsConfig: TeamsConfig | undefined
 
 function reportAndExit(error: z.ZodError): never {
@@ -137,6 +198,22 @@ export function loadCoreConfig(): CoreConfig {
   if (!result.success) reportAndExit(result.error)
   cachedCoreConfig = result.data
   return cachedCoreConfig
+}
+
+/** Returns the selected LLM fallback policy ('auto' by default). */
+export function loadLlmProvider(): LlmProvider {
+  const result = llmProviderSchema.safeParse(process.env)
+  if (!result.success) reportAndExit(result.error)
+  return result.data.LLM_PROVIDER
+}
+
+/** Loads the local Ollama fallback target. Called by llm-client.ts only when a fallback is actually attempted. */
+export function loadOllamaConfig(): OllamaConfig {
+  if (cachedOllamaConfig) return cachedOllamaConfig
+  const result = ollamaConfigSchema.safeParse(process.env)
+  if (!result.success) reportAndExit(result.error)
+  cachedOllamaConfig = result.data
+  return cachedOllamaConfig
 }
 
 /** Returns the selected TTS backend ('gemini' by default). */
@@ -218,4 +295,24 @@ export function loadTeamsConfig(): TeamsConfig {
   }
   cachedTeamsConfig = result.data
   return cachedTeamsConfig
+}
+
+/**
+ * Validates ticketing MCP config. Deliberately does NOT fail-fast like the
+ * core config -- throws a plain Error instead of calling reportAndExit, so
+ * the composition root can catch it and skip the ticketing subagent while
+ * the rest of Jack (vault/memory/scheduler, voice, Teams) keeps running.
+ * Mirrors loadTeamsConfig's graceful-degradation shape exactly. All fields
+ * are required (no explicit ENABLED switch, unlike Teams) -- absence of any
+ * one of them just means the feature is off, same as SKILLS_PATH being unset.
+ */
+export function loadTicketingConfig(): TicketingConfig {
+  if (cachedTicketingConfig) return cachedTicketingConfig
+  const result = ticketingConfigSchema.safeParse(process.env)
+  if (!result.success) {
+    const issues = result.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join(', ')
+    throw new Error(`Ticketing config invalid or incomplete (${issues})`)
+  }
+  cachedTicketingConfig = result.data
+  return cachedTicketingConfig
 }

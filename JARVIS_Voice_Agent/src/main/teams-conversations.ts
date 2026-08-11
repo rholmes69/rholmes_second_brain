@@ -2,6 +2,8 @@ import { createClaudeAgent, ClaudeAgent } from './claude-agent'
 import { SecondBrainAgent } from './second-brain-agent'
 import { MemoryAgent } from './memory-agent'
 import { SchedulerAgent } from './scheduler-agent'
+import { TicketingAgent } from './ticketing-agent'
+import { Skill } from './skills'
 
 export interface TeamsConversationRegistry {
   getAgent: (conversationId: string) => ClaudeAgent
@@ -24,7 +26,9 @@ export function createTeamsConversationRegistry(
   model: string,
   secondBrain: SecondBrainAgent,
   memory: MemoryAgent,
-  scheduler: SchedulerAgent
+  scheduler: SchedulerAgent,
+  skills: Skill[],
+  ticketing?: TicketingAgent
 ): TeamsConversationRegistry {
   const agents = new Map<string, ClaudeAgent>()
 
@@ -32,7 +36,7 @@ export function createTeamsConversationRegistry(
     getAgent(conversationId) {
       let agent = agents.get(conversationId)
       if (!agent) {
-        agent = createClaudeAgent(apiKey, model, secondBrain, memory, scheduler)
+        agent = createClaudeAgent(apiKey, model, secondBrain, memory, scheduler, skills, ticketing)
         agents.set(conversationId, agent)
       }
       return agent

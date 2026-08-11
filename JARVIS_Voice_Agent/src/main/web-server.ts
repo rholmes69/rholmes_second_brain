@@ -6,16 +6,21 @@ import { createClaudeAgent } from './claude-agent'
 import { synthesizeSpeech } from './tts'
 import { transcribeAudio } from './stt'
 import { extractText } from './document-extract'
+import { tryFastPaths } from './fast-paths'
 import type { CoreConfig } from './config'
 import type { SecondBrainAgent } from './second-brain-agent'
 import type { MemoryAgent } from './memory-agent'
 import type { SchedulerAgent } from './scheduler-agent'
+import type { TicketingAgent } from './ticketing-agent'
+import type { Skill } from './skills'
 
 export interface WebServerOptions {
   config: CoreConfig
   secondBrain: SecondBrainAgent
   memory: MemoryAgent
   scheduler: SchedulerAgent
+  skills: Skill[]
+  ticketing?: TicketingAgent
   host?: string
   port?: number
 }
@@ -34,7 +39,7 @@ export interface WebServerOptions {
  * mirroring how ipc-handlers.ts forwards them to the Electron HUD over IPC.
  */
 export function startWebServer(opts: WebServerOptions): Server {
-  const { config, secondBrain, memory, scheduler } = opts
+  const { config, secondBrain, memory, scheduler, skills, ticketing } = opts
   const host = opts.host ?? process.env.WEB_HOST ?? '127.0.0.1'
   const port = Number(opts.port ?? process.env.WEB_PORT ?? 8080)
 
@@ -46,7 +51,9 @@ export function startWebServer(opts: WebServerOptions): Server {
     config.CLAUDE_MODEL,
     secondBrain,
     memory,
-    scheduler
+    scheduler,
+    skills,
+    ticketing
   )
 
   // SSE fan-out. The browser subscribes to /api/events and receives live
@@ -58,12 +65,38 @@ export function startWebServer(opts: WebServerOptions): Server {
     bus.emit('sse', { type, data })
   }
 
-  async function runTurn(userText: string): Promise<string> {
+  async function runTurn(
+    userText: string
+  ): Promise<{ responseText: string; provider: 'anthropic' | 'ollama' | 'direct' }> {
     emit('transcript', { role: 'user', text: userText })
     emit('state', 'thinking')
-    const responseText = await agent.converse(userText, (info) => emit('toolcall', info))
+
+    // Extracted to fast-paths.ts (2026-08-10) so Teams shares the exact same
+    // deterministic shortcuts instead of going through the full agent loop
+    // unprotected -- see that file for why this exists at all.
+    const fastPathText = await tryFastPaths(userText, secondBrain, memory)
+    if (fastPathText !== null) {
+      emit('transcript', { role: 'assistant', text: fastPathText })
+      emit('provider', 'direct')
+      return { responseText: fastPathText, provider: 'direct' }
+    }
+
+    // Tracks whether ANY turn in this exchange (including nested subagent
+    // calls) used the local Ollama fallback -- once Claude quota is
+    // exhausted it stays exhausted for the rest of the request, but this
+    // still reports honestly if a mix ever occurs. Surfaced to the browser
+    // so it's visible which brain actually answered, not just assumed.
+    let provider: 'anthropic' | 'ollama' = 'anthropic'
+    const responseText = await agent.converse(
+      userText,
+      (info) => emit('toolcall', info),
+      (p) => {
+        if (p === 'ollama') provider = 'ollama'
+      }
+    )
     emit('transcript', { role: 'assistant', text: responseText })
-    return responseText
+    emit('provider', provider)
+    return { responseText, provider }
   }
 
   // Synthesize the reply to a base64 WAV. A TTS failure must not fail the turn
@@ -111,6 +144,30 @@ export function startWebServer(opts: WebServerOptions): Server {
   }
 
   const app = express()
+
+  // HTTP Basic Auth gate -- only enforced if WEB_AUTH_USER/WEB_AUTH_PASS are
+  // set (so localhost-only use, and the daily-briefing/watchdog cron scripts
+  // which pass the same credentials, keep working). Added when this UI started
+  // being reachable beyond the operator's own SSH tunnel (e.g. shared with a
+  // colleague via local port-forward) -- the app has no other access control.
+  const authUser = process.env.WEB_AUTH_USER
+  const authPass = process.env.WEB_AUTH_PASS
+  if (authUser && authPass) {
+    app.use((req, res, next) => {
+      const header = req.headers.authorization
+      const [scheme, encoded] = header ? header.split(' ') : []
+      const decoded = encoded ? Buffer.from(encoded, 'base64').toString('utf8') : ''
+      const sep = decoded.indexOf(':')
+      const user = sep >= 0 ? decoded.slice(0, sep) : ''
+      const pass = sep >= 0 ? decoded.slice(sep + 1) : ''
+      if (scheme === 'Basic' && user === authUser && pass === authPass) {
+        next()
+        return
+      }
+      res.set('WWW-Authenticate', 'Basic realm="J.A.C.K."')
+      res.status(401).send('Authentication required')
+    })
+  }
   app.use(express.json({ limit: '2mb' }))
   app.use(express.static(join(__dirname, '../../web')))
 
@@ -146,10 +203,10 @@ export function startWebServer(opts: WebServerOptions): Server {
       return
     }
     try {
-      const responseText = await runTurn(text)
+      const { responseText, provider } = await runTurn(text)
       emit('state', 'speaking')
       const audio = await synthesizeBase64(responseText)
-      res.json({ responseText, audio })
+      res.json({ responseText, audio, provider })
     } catch (error) {
       console.error('converse-text failed:', error)
       emit('state', 'idle')
@@ -238,7 +295,22 @@ export function startWebServer(opts: WebServerOptions): Server {
     }
     try {
       emit('state', 'thinking') // transcribing
-      const transcript = await transcribeAudio(audio, req.headers['content-type'])
+      let transcript: string
+      try {
+        transcript = await transcribeAudio(audio, req.headers['content-type'])
+      } catch (error) {
+        // A too-short/interrupted push-to-talk press can hand the STT
+        // provider a clip with no valid audio frames -- Deepgram reports
+        // that as "corrupt or unsupported data" (verified live 2026-08-11),
+        // not as an empty transcript. Functionally it's the same outcome as
+        // the silence case just below: nothing usable was said. Treat it the
+        // same way -- log the real cause server-side, but don't surface a
+        // raw STT stack trace to whoever's talking to Jack.
+        console.warn('STT failed on this clip (treating as no usable audio):', error)
+        emit('state', 'idle')
+        res.json({ transcript: '', responseText: '', audio: '' })
+        return
+      }
       if (!transcript.trim()) {
         // Nothing intelligible (e.g. silence / accidental tap) -- don't burn a
         // Claude turn; just reset the HUD.
@@ -246,10 +318,10 @@ export function startWebServer(opts: WebServerOptions): Server {
         res.json({ transcript: '', responseText: '', audio: '' })
         return
       }
-      const responseText = await runTurn(transcript)
+      const { responseText, provider } = await runTurn(transcript)
       emit('state', 'speaking')
       const speech = await synthesizeBase64(responseText)
-      res.json({ transcript, responseText, audio: speech })
+      res.json({ transcript, responseText, audio: speech, provider })
     } catch (error) {
       console.error('converse (voice) failed:', error)
       emit('state', 'idle')
@@ -258,7 +330,7 @@ export function startWebServer(opts: WebServerOptions): Server {
   })
 
   const server = app.listen(port, host, () => {
-    console.log(`JARVIS web UI listening on http://${host}:${port}`)
+    console.log(`J.A.C.K. web UI listening on http://${host}:${port}`)
   })
   return server
 }

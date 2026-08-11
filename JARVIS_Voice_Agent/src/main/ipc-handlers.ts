@@ -3,7 +3,9 @@ import { CoreConfig } from './config'
 import { SecondBrainAgent } from './second-brain-agent'
 import { MemoryAgent } from './memory-agent'
 import { SchedulerAgent } from './scheduler-agent'
+import { TicketingAgent } from './ticketing-agent'
 import { createClaudeAgent } from './claude-agent'
+import { Skill } from './skills'
 import { transcribeAudio } from './stt'
 import { synthesizeSpeech } from './tts'
 
@@ -29,9 +31,19 @@ export function registerIpcHandlers(
   config: CoreConfig,
   secondBrain: SecondBrainAgent,
   memory: MemoryAgent,
-  scheduler: SchedulerAgent
+  scheduler: SchedulerAgent,
+  skills: Skill[],
+  ticketing?: TicketingAgent
 ): void {
-  const agent = createClaudeAgent(config.ANTHROPIC_API_KEY, config.CLAUDE_MODEL, secondBrain, memory, scheduler)
+  const agent = createClaudeAgent(
+    config.ANTHROPIC_API_KEY,
+    config.CLAUDE_MODEL,
+    secondBrain,
+    memory,
+    scheduler,
+    skills,
+    ticketing
+  )
 
   async function runTurn(userText: string): Promise<string> {
     window.webContents.send('jarvis:transcript', { role: 'user', text: userText })
