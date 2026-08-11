@@ -5,6 +5,39 @@
 // on the client's own speakers -- the whole reason the web UI makes remote
 // audio (and now remote voice) work without any server-side audio device.
 
+// --- Theme (light / system / dark) --------------------------------------------
+// Applied first, before anything else runs, to minimize the flash of the
+// default (dark) theme on load if the user previously chose light. Can't
+// fully eliminate it with an inline <head> script the standard way -- the
+// page's CSP is script-src 'self', which blocks inline scripts -- so this
+// external module is the earliest hook available.
+const THEME_KEY = 'jarvis-theme'
+
+function applyTheme(choice) {
+  if (choice === 'system') {
+    document.documentElement.removeAttribute('data-theme')
+  } else {
+    document.documentElement.setAttribute('data-theme', choice)
+  }
+  document.querySelectorAll('.theme-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.themeChoice === choice)
+  })
+}
+
+function initTheme() {
+  const saved = localStorage.getItem(THEME_KEY) || 'system'
+  applyTheme(saved)
+  document.querySelectorAll('.theme-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const choice = btn.dataset.themeChoice
+      localStorage.setItem(THEME_KEY, choice)
+      applyTheme(choice)
+    })
+  })
+}
+
+initTheme()
+
 const ring = document.getElementById('state-ring')
 const stateLabel = document.getElementById('state-label')
 const transcript = document.getElementById('transcript')
@@ -13,6 +46,7 @@ const input = document.getElementById('text-input')
 const sendButton = document.getElementById('send-button')
 const talkButton = document.getElementById('talk-button')
 const conn = document.getElementById('conn')
+const modelBadge = document.getElementById('model-badge')
 const noteText = document.getElementById('note-text')
 const noteTarget = document.getElementById('note-target')
 const noteSave = document.getElementById('note-save')
@@ -23,6 +57,12 @@ const docFile = document.getElementById('doc-file')
 const docTarget = document.getElementById('doc-target')
 const docUploadBtn = document.getElementById('doc-upload-btn')
 const docStatus = document.getElementById('doc-status')
+const waveformCanvas = document.getElementById('waveform')
+const waveformCtx = waveformCanvas.getContext('2d')
+const toolbarNoteBtn = document.getElementById('toolbar-note-btn')
+const toolbarDocBtn = document.getElementById('toolbar-doc-btn')
+const notePanel = document.getElementById('note-panel')
+const docPanel = document.getElementById('doc-panel')
 
 // AudioContext is created lazily on the first user gesture so the browser's
 // autoplay policy lets it produce sound.
@@ -30,6 +70,44 @@ let audioCtx = null
 function getAudioContext() {
   if (!audioCtx) audioCtx = new AudioContext()
   return audioCtx
+}
+
+// --- Live waveform (mic input while listening, TTS playback while speaking) ---
+
+let waveformRAF = null
+
+// Draws bars from whatever AnalyserNode is passed in -- the same drawing
+// loop serves both the mic-input case (beginRecording) and the TTS-playback
+// case (playAudio), so listening and speaking both get a live visual instead
+// of just the pulsing ring.
+function startWaveformFrom(analyserNode) {
+  const data = new Uint8Array(analyserNode.frequencyBinCount)
+  const accent = getComputedStyle(document.documentElement).getPropertyValue('--cyan').trim() || '#38e1ff'
+  waveformCanvas.classList.add('active')
+
+  function draw() {
+    waveformRAF = requestAnimationFrame(draw)
+    analyserNode.getByteFrequencyData(data)
+    const { width, height } = waveformCanvas
+    waveformCtx.clearRect(0, 0, width, height)
+    waveformCtx.fillStyle = accent
+    const bars = 40 // fixed bar count, sampled down from the analyser's bins -- reads cleanly at this canvas size
+    const step = Math.floor(data.length / bars) || 1
+    const barWidth = width / bars
+    for (let i = 0; i < bars; i++) {
+      const level = data[i * step] / 255
+      const barHeight = Math.max(2, level * height)
+      waveformCtx.fillRect(i * barWidth, (height - barHeight) / 2, barWidth - 2, barHeight)
+    }
+  }
+  draw()
+}
+
+function stopWaveform() {
+  if (waveformRAF) cancelAnimationFrame(waveformRAF)
+  waveformRAF = null
+  waveformCanvas.classList.remove('active')
+  waveformCtx.clearRect(0, 0, waveformCanvas.width, waveformCanvas.height)
 }
 
 // Single-flight: one turn (text or voice) at a time, matching the backend's
@@ -60,12 +138,42 @@ function setState(state) {
   stateLabel.textContent = state.toUpperCase()
 }
 
-function addEntry(role, text) {
+// Reflects which model actually answered the last turn -- 'anthropic'
+// (Claude, normal operation) or 'ollama' (local fallback, e.g. Claude quota
+// exhausted -- see llm-client.ts). Defaults to CLAUDE since that's what
+// LLM_PROVIDER=auto tries first; updates the moment a real reply comes back.
+function setModelBadge(provider) {
+  if (provider !== 'ollama' && provider !== 'anthropic') return
+  modelBadge.dataset.provider = provider
+  modelBadge.textContent = provider === 'ollama' ? 'LOCAL FALLBACK' : 'CLAUDE'
+}
+
+// `animate`: reveals the text progressively (a typewriter effect) instead of
+// setting it all at once. Note this is a client-side simulation, not true
+// token-level streaming -- the backend's tool-loop architecture returns the
+// full response in one shot after it finishes (see web-server.ts/runTurn),
+// so there's nothing to stream from the server. This just makes the reveal
+// feel live once the text arrives, which is what it's for (demo polish).
+function addEntry(role, text, animate = false) {
   const el = document.createElement('div')
   el.className = `entry ${role}`
-  el.textContent = text
   transcript.appendChild(el)
   transcript.scrollTop = transcript.scrollHeight
+
+  if (!animate || !text) {
+    el.textContent = text
+    return
+  }
+
+  let shown = 0
+  const CHARS_PER_TICK = 2
+  const TICK_MS = 12
+  const timer = setInterval(() => {
+    shown = Math.min(text.length, shown + CHARS_PER_TICK)
+    el.textContent = text.slice(0, shown)
+    transcript.scrollTop = transcript.scrollHeight
+    if (shown >= text.length) clearInterval(timer)
+  }, TICK_MS)
 }
 
 function addToolCall(info) {
@@ -104,9 +212,10 @@ function connectEvents() {
   source.addEventListener('state', (e) => setState(JSON.parse(e.data)))
   source.addEventListener('transcript', (e) => {
     const entry = JSON.parse(e.data)
-    addEntry(entry.role, entry.text)
+    addEntry(entry.role, entry.text, entry.role === 'assistant')
   })
   source.addEventListener('toolcall', (e) => addToolCall(JSON.parse(e.data)))
+  source.addEventListener('provider', (e) => setModelBadge(JSON.parse(e.data)))
 
   source.addEventListener('error', () => {
     conn.dataset.connected = 'false' // EventSource auto-reconnects
@@ -129,16 +238,24 @@ async function playAudio(base64Audio) {
   const decoded = await ctx.decodeAudioData(base64ToArrayBuffer(base64Audio))
   await new Promise((resolve) => {
     const src = ctx.createBufferSource()
+    const analyser = ctx.createAnalyser()
+    analyser.fftSize = 256
     src.buffer = decoded
-    src.connect(ctx.destination)
-    src.onended = resolve
+    src.connect(analyser)
+    analyser.connect(ctx.destination) // still reaches the speakers -- analyser is just a tap, not a filter
+    src.onended = () => {
+      stopWaveform()
+      resolve()
+    }
     setState('speaking')
+    startWaveformFrom(analyser)
     src.start()
   })
 }
 
 // Shared tail for both text and voice turns: play the reply, then reset.
 async function finishTurn(result) {
+  if (result) setModelBadge(result.provider)
   if (result && result.audio) {
     await playAudio(result.audio)
   } else {
@@ -208,6 +325,13 @@ async function beginRecording() {
     }
     recorder.onstop = () => sendVoice()
     recorder.start()
+
+    const ctx = getAudioContext()
+    const source = ctx.createMediaStreamSource(stream)
+    const analyser = ctx.createAnalyser()
+    analyser.fftSize = 256
+    source.connect(analyser) // tap only -- deliberately not connected to destination, so the mic isn't echoed back
+    startWaveformFrom(analyser)
   })()
 
   try {
@@ -227,6 +351,7 @@ async function endRecording() {
   recording = false
   talkButton.classList.remove('recording')
   talkButton.textContent = 'Hold to Talk'
+  stopWaveform()
 
   try {
     await startPromise // ensure recorder.start() actually happened before stopping
@@ -286,6 +411,31 @@ document.addEventListener('keyup', (e) => {
   }
 })
 
+// --- Toolbar (toggles the note/document panels) -------------------------------
+
+// Mutually exclusive: opening one closes the other, so the footer doesn't
+// grow to fit both at once. Clicking the already-open panel's button closes
+// it (a normal toggle), matching how the old <details>/<summary> behaved.
+function togglePanel(panel, btn, otherPanel, otherBtn) {
+  const opening = panel.hidden
+  panel.hidden = true
+  otherPanel.hidden = true
+  btn.setAttribute('aria-pressed', 'false')
+  otherBtn.setAttribute('aria-pressed', 'false')
+  if (opening) {
+    panel.hidden = false
+    btn.setAttribute('aria-pressed', 'true')
+  }
+}
+
+function closePanel(panel, btn) {
+  panel.hidden = true
+  btn.setAttribute('aria-pressed', 'false')
+}
+
+toolbarNoteBtn.addEventListener('click', () => togglePanel(notePanel, toolbarNoteBtn, docPanel, toolbarDocBtn))
+toolbarDocBtn.addEventListener('click', () => togglePanel(docPanel, toolbarDocBtn, notePanel, toolbarNoteBtn))
+
 // --- Note capture (paste text -> vault) ---------------------------------------
 
 noteSave.addEventListener('click', async () => {
@@ -308,6 +458,7 @@ noteSave.addEventListener('click', async () => {
     noteStatus.className = 'note-status ok'
     noteStatus.textContent = `✓ ${data.message || `Saved to ${target}`}`
     noteText.value = ''
+    setTimeout(() => closePanel(notePanel, toolbarNoteBtn), 900) // let the confirmation register before it collapses
   } catch (err) {
     console.error('note save failed:', err)
     noteStatus.className = 'note-status err'
@@ -379,6 +530,7 @@ docUploadBtn.addEventListener('click', async () => {
     docStatus.textContent = `✓ Imported to ${data.notePath} (${(data.chars || 0).toLocaleString()} chars)`
     docFile.value = ''
     showChosenFile()
+    setTimeout(() => closePanel(docPanel, toolbarDocBtn), 900) // let the confirmation register before it collapses
   } catch (err) {
     console.error('document import failed:', err)
     docStatus.className = 'note-status err'

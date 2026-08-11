@@ -1,14 +1,100 @@
+/* Theme: dark is the default look (matches the original design). Light is
+   applied either by system preference (@media, no explicit choice made) or
+   by an explicit user choice (:root[data-theme=...], set by app.js from the
+   header toggle -- always wins over system preference either direction).
+   Colors used in rgba() at varying alpha (accent glows, tinted borders) are
+   exposed as bare "R, G, B" triplets (--*-rgb) so every existing
+   rgba(var(--x-rgb), alpha) callsite repaints correctly per theme without
+   needing its own override. */
 :root {
   --bg: #05080d;
   --bg-panel: rgba(12, 20, 30, 0.72);
   --cyan: #38e1ff;
+  --cyan-rgb: 56, 225, 255;
   --cyan-dim: #1a6c85;
   --amber: #ffb547;
+  --amber-rgb: 255, 181, 71;
   --text: #cfe9f2;
   --text-dim: #6f8ea0;
   --user: #9fe6ff;
   --tool: #8b9bb4;
+  --tool-rgb: 139, 155, 180;
   --danger: #ff6b6b;
+  --danger-rgb: 255, 107, 107;
+  --recessed-rgb: 0, 0, 0; /* inputs/kbd: low-alpha overlay for a "sunken" panel look */
+  --assistant-bg: rgba(255, 255, 255, 0.03);
+  --assistant-border: rgba(255, 255, 255, 0.08);
+  --submit-text: #04121a; /* text on the solid-cyan submit button */
+  --recording-text: #ffd0d0;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #eef3f7;
+    --bg-panel: rgba(255, 255, 255, 0.82);
+    --cyan: #0e7a90;
+    --cyan-rgb: 14, 122, 144;
+    --cyan-dim: #7fb8c4;
+    --amber: #a8650a;
+    --amber-rgb: 168, 101, 10;
+    --text: #16232b;
+    --text-dim: #55707c;
+    --user: #0e7a90;
+    --tool: #5b6b78;
+    --tool-rgb: 91, 107, 120;
+    --danger: #c23b3b;
+    --danger-rgb: 194, 59, 59;
+    --recessed-rgb: 20, 40, 50;
+    --assistant-bg: rgba(20, 40, 50, 0.035);
+    --assistant-border: rgba(20, 40, 50, 0.1);
+    --submit-text: #ffffff;
+    --recording-text: #7a1f1f;
+  }
+}
+
+/* Explicit choices always win over system preference, in either direction. */
+:root[data-theme="dark"] {
+  --bg: #05080d;
+  --bg-panel: rgba(12, 20, 30, 0.72);
+  --cyan: #38e1ff;
+  --cyan-rgb: 56, 225, 255;
+  --cyan-dim: #1a6c85;
+  --amber: #ffb547;
+  --amber-rgb: 255, 181, 71;
+  --text: #cfe9f2;
+  --text-dim: #6f8ea0;
+  --user: #9fe6ff;
+  --tool: #8b9bb4;
+  --tool-rgb: 139, 155, 180;
+  --danger: #ff6b6b;
+  --danger-rgb: 255, 107, 107;
+  --recessed-rgb: 0, 0, 0;
+  --assistant-bg: rgba(255, 255, 255, 0.03);
+  --assistant-border: rgba(255, 255, 255, 0.08);
+  --submit-text: #04121a;
+  --recording-text: #ffd0d0;
+}
+
+:root[data-theme="light"] {
+  --bg: #eef3f7;
+  --bg-panel: rgba(255, 255, 255, 0.82);
+  --cyan: #0e7a90;
+  --cyan-rgb: 14, 122, 144;
+  --cyan-dim: #7fb8c4;
+  --amber: #a8650a;
+  --amber-rgb: 168, 101, 10;
+  --text: #16232b;
+  --text-dim: #55707c;
+  --user: #0e7a90;
+  --tool: #5b6b78;
+  --tool-rgb: 91, 107, 120;
+  --danger: #c23b3b;
+  --danger-rgb: 194, 59, 59;
+  --recessed-rgb: 20, 40, 50;
+  --assistant-bg: rgba(20, 40, 50, 0.035);
+  --assistant-border: rgba(20, 40, 50, 0.1);
+  --submit-text: #ffffff;
+  --recording-text: #7a1f1f;
 }
 
 * {
@@ -23,16 +109,18 @@ body {
 
 body {
   background:
-    radial-gradient(1200px 800px at 50% -10%, rgba(56, 225, 255, 0.08), transparent 60%),
+    radial-gradient(1200px 800px at 50% -10%, rgba(var(--cyan-rgb), 0.08), transparent 60%),
     var(--bg);
   color: var(--text);
   font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
   display: flex;
   justify-content: center;
   min-height: 100%;
+  transition: background-color 0.2s, color 0.2s;
 }
 
 .hud {
+  position: relative; /* containing block for the floating toolbar below */
   width: min(760px, 100%);
   display: flex;
   flex-direction: column;
@@ -45,7 +133,7 @@ body {
   display: flex;
   align-items: baseline;
   gap: 12px;
-  border-bottom: 1px solid rgba(56, 225, 255, 0.14);
+  border-bottom: 1px solid rgba(var(--cyan-rgb), 0.14);
   padding-bottom: 12px;
 }
 
@@ -54,7 +142,7 @@ body {
   font-weight: 700;
   letter-spacing: 6px;
   color: var(--cyan);
-  text-shadow: 0 0 14px rgba(56, 225, 255, 0.5);
+  text-shadow: 0 0 14px rgba(var(--cyan-rgb), 0.5);
 }
 
 .hud-subtitle {
@@ -64,15 +152,66 @@ body {
   text-transform: uppercase;
 }
 
-.conn {
+.model-badge {
   margin-left: auto;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  padding: 3px 8px;
+  border-radius: 20px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.model-badge[data-provider="anthropic"] {
+  color: var(--cyan);
+  border: 1px solid rgba(var(--cyan-rgb), 0.4);
+  background: rgba(var(--cyan-rgb), 0.08);
+}
+.model-badge[data-provider="ollama"] {
+  color: var(--amber);
+  border: 1px solid rgba(var(--amber-rgb), 0.5);
+  background: rgba(var(--amber-rgb), 0.1);
+  text-shadow: 0 0 8px rgba(var(--amber-rgb), 0.4);
+}
+
+/* Theme toggle: a compact 3-way segmented control (Light / System / Dark)
+   in the header, styled to match the existing badge/pill language. */
+.theme-toggle {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid rgba(var(--cyan-rgb), 0.25);
+  border-radius: 20px;
+  background: rgba(var(--recessed-rgb), 0.2);
+}
+.theme-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 12px;
+  line-height: 1;
+  padding: 4px 7px;
+  border-radius: 16px;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+.theme-btn:hover {
+  color: var(--text);
+}
+.theme-btn.active {
+  color: var(--cyan);
+  background: rgba(var(--cyan-rgb), 0.16);
+}
+
+.conn {
   font-size: 12px;
   color: var(--danger);
   transition: color 0.3s;
 }
 .conn[data-connected="true"] {
   color: var(--cyan);
-  text-shadow: 0 0 8px rgba(56, 225, 255, 0.7);
+  text-shadow: 0 0 8px rgba(var(--cyan-rgb), 0.7);
 }
 
 .hud-core {
@@ -102,8 +241,8 @@ body {
   height: 92px;
   border: 2px solid var(--cyan-dim);
   box-shadow:
-    inset 0 0 22px rgba(56, 225, 255, 0.18),
-    0 0 18px rgba(56, 225, 255, 0.25);
+    inset 0 0 22px rgba(var(--cyan-rgb), 0.18),
+    0 0 18px rgba(var(--cyan-rgb), 0.25);
 }
 
 .state-ring-pulse {
@@ -120,8 +259,8 @@ body {
 .state-ring[data-state="thinking"] .state-ring-inner {
   border-color: var(--amber);
   box-shadow:
-    inset 0 0 22px rgba(255, 181, 71, 0.22),
-    0 0 18px rgba(255, 181, 71, 0.3);
+    inset 0 0 22px rgba(var(--amber-rgb), 0.22),
+    0 0 18px rgba(var(--amber-rgb), 0.3);
 }
 .state-ring[data-state="speaking"] .state-ring-pulse {
   animation: pulse 0.7s ease-in-out infinite;
@@ -149,6 +288,19 @@ body {
   text-transform: uppercase;
 }
 
+/* Live waveform: mic input while listening, TTS playback while speaking.
+   Hidden (opacity 0, no layout shift) the rest of the time. */
+.waveform {
+  width: 280px;
+  height: 44px;
+  max-width: 100%;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+.waveform.active {
+  opacity: 1;
+}
+
 .transcript {
   flex: 1;
   overflow-y: auto;
@@ -157,7 +309,7 @@ body {
   gap: 10px;
   padding: 14px;
   background: var(--bg-panel);
-  border: 1px solid rgba(56, 225, 255, 0.12);
+  border: 1px solid rgba(var(--cyan-rgb), 0.12);
   border-radius: 10px;
   min-height: 180px;
 }
@@ -174,15 +326,15 @@ body {
 
 .entry.user {
   align-self: flex-end;
-  background: rgba(56, 225, 255, 0.12);
-  border: 1px solid rgba(56, 225, 255, 0.28);
+  background: rgba(var(--cyan-rgb), 0.12);
+  border: 1px solid rgba(var(--cyan-rgb), 0.28);
   color: var(--user);
 }
 
 .entry.assistant {
   align-self: flex-start;
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--assistant-bg);
+  border: 1px solid var(--assistant-border);
 }
 
 .entry.tool {
@@ -192,7 +344,7 @@ body {
   font-size: 12px;
   color: var(--tool);
   background: transparent;
-  border: 1px dashed rgba(139, 155, 180, 0.3);
+  border: 1px dashed rgba(var(--tool-rgb), 0.3);
   padding: 5px 10px;
 }
 
@@ -202,29 +354,75 @@ body {
   gap: 8px;
 }
 
-.note-capture {
-  border: 1px solid rgba(56, 225, 255, 0.14);
-  border-radius: 8px;
-  background: rgba(0, 0, 0, 0.25);
-  padding: 8px 12px;
+/* Floats above the page, anchored to .hud's own box (not the raw viewport)
+   so it sits at the actual content's edge rather than drifting off into a
+   far corner of the browser window on a wide monitor -- .hud is capped at
+   760px and centered, with min-height: 100vh, so this behaves like a
+   fixed-position dock relative to the app itself. bottom: 150px specifically
+   (not a smaller offset) -- the toolbar is out of normal flow now, so
+   without this clearance it would sit directly on top of the talk button
+   and hint text, which are themselves pinned near the bottom of the same
+   100vh box. This floats it just above the input controls, over the lower
+   edge of the scrollable transcript instead -- the normal place for a
+   floating action button to live. */
+.toolbar {
+  position: absolute;
+  bottom: 150px;
+  right: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px;
+  background: var(--bg-panel);
+  backdrop-filter: blur(6px);
+  border: 1px solid rgba(var(--cyan-rgb), 0.25);
+  border-radius: 26px;
+  box-shadow: 0 6px 24px rgba(var(--recessed-rgb), 0.35);
+  z-index: 20;
 }
-.note-capture summary {
-  cursor: pointer;
-  font-size: 13px;
-  letter-spacing: 1px;
-  color: var(--text-dim);
-  user-select: none;
-}
-.note-capture[open] summary {
+.toolbar-btn {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background: rgba(var(--cyan-rgb), 0.08);
   color: var(--cyan);
-  margin-bottom: 10px;
+  font-size: 18px;
+  line-height: 1;
+  border: 1px solid rgba(var(--cyan-rgb), 0.3);
+  border-radius: 50%;
+  cursor: pointer;
+  transition:
+    background 0.12s,
+    border-color 0.12s,
+    box-shadow 0.12s,
+    transform 0.12s;
+}
+.toolbar-btn:hover {
+  background: rgba(var(--cyan-rgb), 0.18);
+  transform: scale(1.06);
+}
+.toolbar-btn[aria-pressed="true"] {
+  background: rgba(var(--cyan-rgb), 0.24);
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 1px var(--cyan);
+}
+
+.tool-panel {
+  border: 1px solid rgba(var(--cyan-rgb), 0.14);
+  border-radius: 8px;
+  background: rgba(var(--recessed-rgb), 0.2);
+  padding: 12px;
 }
 .note-text {
   width: 100%;
   resize: vertical;
   padding: 10px 12px;
-  background: rgba(0, 0, 0, 0.35);
-  border: 1px solid rgba(56, 225, 255, 0.25);
+  background: rgba(var(--recessed-rgb), 0.3);
+  border: 1px solid rgba(var(--cyan-rgb), 0.25);
   border-radius: 8px;
   color: var(--text);
   font-family: inherit;
@@ -234,7 +432,7 @@ body {
 }
 .note-text:focus {
   border-color: var(--cyan);
-  box-shadow: 0 0 0 2px rgba(56, 225, 255, 0.15);
+  box-shadow: 0 0 0 2px rgba(var(--cyan-rgb), 0.15);
 }
 .note-row {
   display: flex;
@@ -244,8 +442,8 @@ body {
 .note-target {
   flex: 1;
   padding: 10px 12px;
-  background: rgba(0, 0, 0, 0.35);
-  border: 1px solid rgba(56, 225, 255, 0.25);
+  background: rgba(var(--recessed-rgb), 0.3);
+  border: 1px solid rgba(var(--cyan-rgb), 0.25);
   border-radius: 8px;
   color: var(--text);
   font-size: 14px;
@@ -256,17 +454,17 @@ body {
 }
 .note-save {
   padding: 10px 18px;
-  background: rgba(56, 225, 255, 0.14);
+  background: rgba(var(--cyan-rgb), 0.14);
   color: var(--cyan);
   font-weight: 700;
   letter-spacing: 1px;
-  border: 1px solid rgba(56, 225, 255, 0.4);
+  border: 1px solid rgba(var(--cyan-rgb), 0.4);
   border-radius: 8px;
   cursor: pointer;
   white-space: nowrap;
 }
 .note-save:hover:not(:disabled) {
-  background: rgba(56, 225, 255, 0.22);
+  background: rgba(var(--cyan-rgb), 0.22);
 }
 .note-save:disabled {
   opacity: 0.45;
@@ -277,9 +475,9 @@ body {
   align-items: center;
   justify-content: center;
   padding: 18px 12px;
-  border: 1px dashed rgba(56, 225, 255, 0.35);
+  border: 1px dashed rgba(var(--cyan-rgb), 0.35);
   border-radius: 8px;
-  background: rgba(0, 0, 0, 0.25);
+  background: rgba(var(--recessed-rgb), 0.2);
   color: var(--text-dim);
   font-size: 13px;
   cursor: pointer;
@@ -292,7 +490,7 @@ body {
   border-color: var(--cyan);
 }
 .doc-drop.dragover {
-  background: rgba(56, 225, 255, 0.1);
+  background: rgba(var(--cyan-rgb), 0.1);
   border-color: var(--cyan);
   color: var(--cyan);
 }
@@ -322,8 +520,8 @@ body {
 .text-input {
   flex: 1;
   padding: 12px 14px;
-  background: rgba(0, 0, 0, 0.35);
-  border: 1px solid rgba(56, 225, 255, 0.25);
+  background: rgba(var(--recessed-rgb), 0.3);
+  border: 1px solid rgba(var(--cyan-rgb), 0.25);
   border-radius: 8px;
   color: var(--text);
   font-size: 15px;
@@ -331,7 +529,7 @@ body {
 }
 .text-input:focus {
   border-color: var(--cyan);
-  box-shadow: 0 0 0 2px rgba(56, 225, 255, 0.15);
+  box-shadow: 0 0 0 2px rgba(var(--cyan-rgb), 0.15);
 }
 .text-input:disabled {
   opacity: 0.5;
@@ -340,7 +538,7 @@ body {
 .text-input-submit {
   padding: 12px 22px;
   background: var(--cyan);
-  color: #04121a;
+  color: var(--submit-text);
   font-weight: 700;
   letter-spacing: 1px;
   border: none;
@@ -359,13 +557,13 @@ body {
 .talk-button {
   width: 100%;
   padding: 14px;
-  background: rgba(56, 225, 255, 0.06);
+  background: rgba(var(--cyan-rgb), 0.06);
   color: var(--cyan);
   font-weight: 700;
   letter-spacing: 2px;
   text-transform: uppercase;
   font-size: 14px;
-  border: 1px solid rgba(56, 225, 255, 0.4);
+  border: 1px solid rgba(var(--cyan-rgb), 0.4);
   border-radius: 8px;
   cursor: pointer;
   user-select: none;
@@ -377,17 +575,17 @@ body {
     transform 0.05s;
 }
 .talk-button:hover:not(:disabled) {
-  background: rgba(56, 225, 255, 0.12);
+  background: rgba(var(--cyan-rgb), 0.12);
 }
 .talk-button:disabled {
   opacity: 0.4;
   cursor: default;
 }
 .talk-button.recording {
-  background: rgba(255, 107, 107, 0.18);
-  color: #ffd0d0;
+  background: rgba(var(--danger-rgb), 0.18);
+  color: var(--recording-text);
   border-color: var(--danger);
-  box-shadow: 0 0 18px rgba(255, 107, 107, 0.4);
+  box-shadow: 0 0 18px rgba(var(--danger-rgb), 0.4);
   transform: scale(0.99);
 }
 
@@ -402,7 +600,7 @@ kbd {
   font-family: "Cascadia Code", "Consolas", monospace;
   font-size: 10px;
   padding: 1px 5px;
-  border: 1px solid rgba(56, 225, 255, 0.3);
+  border: 1px solid rgba(var(--cyan-rgb), 0.3);
   border-radius: 4px;
-  background: rgba(0, 0, 0, 0.3);
+  background: rgba(var(--recessed-rgb), 0.25);
 }
