@@ -3,6 +3,8 @@ import { join } from 'node:path'
 import { EventEmitter } from 'node:events'
 import type { Server } from 'node:http'
 import { createClaudeAgent } from './claude-agent'
+import { createPriorityClassifier, DEFAULT_PRIORITY } from './priority-classifier'
+import { listVaultDirectory, readVaultFile, vaultImageContentType, readVaultFileBytes, statVaultFile } from './vault-browser'
 import { synthesizeSpeech } from './tts'
 import { transcribeAudio } from './stt'
 import { extractText } from './document-extract'
@@ -12,6 +14,9 @@ import type { SecondBrainAgent } from './second-brain-agent'
 import type { MemoryAgent } from './memory-agent'
 import type { SchedulerAgent } from './scheduler-agent'
 import type { TicketingAgent } from './ticketing-agent'
+import type { EmailClient } from './email-client'
+import type { LicenseAuditor } from './m365-license-audit'
+import type { CalendarClient } from './outlook-calendar'
 import type { Skill } from './skills'
 
 export interface WebServerOptions {
@@ -21,6 +26,10 @@ export interface WebServerOptions {
   scheduler: SchedulerAgent
   skills: Skill[]
   ticketing?: TicketingAgent
+  helpdeskEmail?: EmailClient
+  generalEmail?: EmailClient
+  licenseAudit?: LicenseAuditor
+  calendar?: CalendarClient
   host?: string
   port?: number
 }
@@ -39,7 +48,7 @@ export interface WebServerOptions {
  * mirroring how ipc-handlers.ts forwards them to the Electron HUD over IPC.
  */
 export function startWebServer(opts: WebServerOptions): Server {
-  const { config, secondBrain, memory, scheduler, skills, ticketing } = opts
+  const { config, secondBrain, memory, scheduler, skills, ticketing, helpdeskEmail, generalEmail, licenseAudit, calendar } = opts
   const host = opts.host ?? process.env.WEB_HOST ?? '127.0.0.1'
   const port = Number(opts.port ?? process.env.WEB_PORT ?? 8080)
 
@@ -53,8 +62,19 @@ export function startWebServer(opts: WebServerOptions): Server {
     memory,
     scheduler,
     skills,
-    ticketing
+    ticketing,
+    helpdeskEmail,
+    generalEmail,
+    licenseAudit,
+    calendar
   )
+
+  // Independent of the ticketing MCP bridge above (Jack calling OUT to the
+  // ticketing system) -- this is the reverse direction, the ticketing
+  // backend calling IN to Jack for a one-shot priority classification on
+  // ticket creation. Cheap to construct unconditionally; the route below
+  // gates on TICKETING_CALLBACK_API_KEY actually being set.
+  const priorityClassifier = createPriorityClassifier(config.ANTHROPIC_API_KEY, config.CLAUDE_MODEL)
 
   // SSE fan-out. The browser subscribes to /api/events and receives live
   // updates as a turn runs. setMaxListeners(0) because a page reload adds a
@@ -74,7 +94,7 @@ export function startWebServer(opts: WebServerOptions): Server {
     // Extracted to fast-paths.ts (2026-08-10) so Teams shares the exact same
     // deterministic shortcuts instead of going through the full agent loop
     // unprotected -- see that file for why this exists at all.
-    const fastPathText = await tryFastPaths(userText, secondBrain, memory)
+    const fastPathText = await tryFastPaths(userText, secondBrain, memory, licenseAudit, calendar)
     if (fastPathText !== null) {
       emit('transcript', { role: 'assistant', text: fastPathText })
       emit('provider', 'direct')
@@ -154,6 +174,14 @@ export function startWebServer(opts: WebServerOptions): Server {
   const authPass = process.env.WEB_AUTH_PASS
   if (authUser && authPass) {
     app.use((req, res, next) => {
+      // The ticketing backend authenticates to this one route with its own
+      // X-API-Key service credential (see the route itself, below) -- not a
+      // human login, so it's exempt from this Basic Auth gate rather than
+      // needing both.
+      if (req.path === '/api/classify-ticket-priority') {
+        next()
+        return
+      }
       const header = req.headers.authorization
       const [scheme, encoded] = header ? header.split(' ') : []
       const decoded = encoded ? Buffer.from(encoded, 'base64').toString('utf8') : ''
@@ -192,6 +220,53 @@ export function startWebServer(opts: WebServerOptions): Server {
       clearInterval(heartbeat)
       bus.off('sse', listener)
     })
+  })
+
+  // Ticket priority classification, called by the ticketing backend during
+  // ticket creation -- a machine caller, not a human, which is why this
+  // skips runTurn/the conversational agent entirely (no consult_ticketing,
+  // no skills, no TTS) in favor of priorityClassifier's single forced-tool
+  // call. Auth is a dedicated X-API-Key service credential, separate from
+  // WEB_AUTH_USER/PASS (see the Basic Auth gate above) since this isn't a
+  // human login. Disabled (503) whenever TICKETING_CALLBACK_API_KEY isn't
+  // set, same graceful-degradation posture as every other optional feature.
+  app.post('/api/classify-ticket-priority', async (req, res) => {
+    const expectedKey = process.env.TICKETING_CALLBACK_API_KEY
+    if (!expectedKey) {
+      res.status(503).json({ error: 'Ticket priority classification is not configured on this server.' })
+      return
+    }
+    if (req.headers['x-api-key'] !== expectedKey) {
+      res.status(401).json({ error: 'Invalid or missing X-API-Key.' })
+      return
+    }
+
+    const title = String(req.body?.title ?? '').trim()
+    const description = String(req.body?.description ?? '').trim()
+    if (!title && !description) {
+      res.status(400).json({ error: 'title and/or description required' })
+      return
+    }
+
+    // Bounded so ticket creation on the backend can never hang indefinitely.
+    // Set generously (not ~10s) because the local Ollama fallback alone can
+    // legitimately take 30-90s under this deployment's current timeout (see
+    // OLLAMA_TIMEOUT) -- a tight bound would silently return the default on
+    // most requests during any Claude quota outage, which is exactly when a
+    // real answer matters most. classify()'s own retry may still be running
+    // in the background after this resolves; its result is simply discarded.
+    const CLASSIFY_TIMEOUT_MS = 45_000
+    const timeout = new Promise<string>((resolve) =>
+      setTimeout(() => resolve(DEFAULT_PRIORITY), CLASSIFY_TIMEOUT_MS)
+    )
+
+    try {
+      const priority = await Promise.race([priorityClassifier.classify(title, description), timeout])
+      res.json({ priority })
+    } catch (error) {
+      console.error('Ticket priority classification failed:', error)
+      res.json({ priority: DEFAULT_PRIORITY })
+    }
   })
 
   // Text turn: run the pipeline and return the reply text plus synthesized
@@ -278,6 +353,83 @@ export function startWebServer(opts: WebServerOptions): Server {
       console.error('document import failed:', error)
       emit('state', 'idle')
       res.status(500).json({ error: error instanceof Error ? error.message : String(error) })
+    }
+  })
+
+  // Read-only vault file browser for the "Files" panel -- direct filesystem
+  // reads via vault-browser.ts, no LLM/MCP round-trip (see that file's header
+  // comment for why). All three routes stay behind the normal Basic Auth gate
+  // above like the rest of the UI -- this is a human browsing their own
+  // vault, not a service-to-service call like classify-ticket-priority.
+  app.get('/api/vault/list', async (req, res) => {
+    try {
+      const relDir = String(req.query.path ?? '')
+      res.json(await listVaultDirectory(config.OBSIDIAN_VAULT_PATH, relDir))
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : String(error) })
+    }
+  })
+
+  app.get('/api/vault/file', async (req, res) => {
+    try {
+      const relPath = String(req.query.path ?? '')
+      if (!relPath) throw new Error('path is required')
+      res.json(await readVaultFile(config.OBSIDIAN_VAULT_PATH, relPath))
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : String(error) })
+    }
+  })
+
+  // Raw bytes for <img> tags only -- scoped to recognized image extensions
+  // (vaultImageContentType returns null for anything else), so this can't
+  // be used as a generic arbitrary-file-download proxy around the
+  // markdown/text/image/other classification in readVaultFile.
+  app.get('/api/vault/raw', async (req, res) => {
+    try {
+      const relPath = String(req.query.path ?? '')
+      const contentType = vaultImageContentType(relPath)
+      if (!contentType) {
+        res.status(404).json({ error: 'Not an image, or an unrecognized image extension.' })
+        return
+      }
+      const bytes = await readVaultFileBytes(config.OBSIDIAN_VAULT_PATH, relPath)
+      res.set('Content-Type', contentType)
+      res.send(bytes)
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : String(error) })
+    }
+  })
+
+  // Edit-and-save for the "Files" panel's markdown/text editor. Unlike the
+  // three read routes above, this is a write -- it goes through
+  // secondBrain.writeNote() (the same MCP-owning path every other vault
+  // write in this app already uses: note capture, document import) rather
+  // than a direct filesystem write here, so vault mutations stay in one
+  // place regardless of which UI triggered them. Optimistic concurrency:
+  // the client sends back the mtime it saw when it opened the file for
+  // editing; if the file has changed since (e.g. Jack itself wrote to it
+  // via voice/chat while the editor was open), the save is rejected rather
+  // than silently clobbering whatever changed it.
+  app.put('/api/vault/file', async (req, res) => {
+    try {
+      const relPath = String(req.body?.path ?? '')
+      const content = String(req.body?.content ?? '')
+      const expectedMtime = String(req.body?.expectedMtime ?? '')
+      if (!relPath) throw new Error('path is required')
+
+      const before = await statVaultFile(config.OBSIDIAN_VAULT_PATH, relPath)
+      if (expectedMtime && before.mtime !== expectedMtime) {
+        res.status(409).json({
+          error: 'This file changed since you opened it for editing -- reopen it to see the latest version before saving again.'
+        })
+        return
+      }
+
+      await secondBrain.writeNote(relPath, content)
+      const after = await statVaultFile(config.OBSIDIAN_VAULT_PATH, relPath)
+      res.json({ path: relPath, size: after.size, mtime: after.mtime })
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : String(error) })
     }
   })
 

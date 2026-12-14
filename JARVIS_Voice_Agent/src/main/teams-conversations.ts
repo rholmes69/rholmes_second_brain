@@ -1,12 +1,17 @@
-import { createClaudeAgent, ClaudeAgent } from './claude-agent'
+import { createClaudeAgent, ClaudeAgent, AgentExtension } from './claude-agent'
 import { SecondBrainAgent } from './second-brain-agent'
 import { MemoryAgent } from './memory-agent'
 import { SchedulerAgent } from './scheduler-agent'
 import { TicketingAgent } from './ticketing-agent'
+import { EmailClient } from './email-client'
+import { LicenseAuditor } from './m365-license-audit'
+import { CalendarClient } from './outlook-calendar'
 import { Skill } from './skills'
 
 export interface TeamsConversationRegistry {
   getAgent: (conversationId: string) => ClaudeAgent
+  /** Drops a conversation's history; the next message starts it fresh. */
+  reset: (conversationId: string) => void
 }
 
 /**
@@ -28,7 +33,12 @@ export function createTeamsConversationRegistry(
   memory: MemoryAgent,
   scheduler: SchedulerAgent,
   skills: Skill[],
-  ticketing?: TicketingAgent
+  ticketing?: TicketingAgent,
+  helpdeskEmail?: EmailClient,
+  generalEmail?: EmailClient,
+  licenseAudit?: LicenseAuditor,
+  calendar?: CalendarClient,
+  extensionFor?: (conversationId: string) => AgentExtension
 ): TeamsConversationRegistry {
   const agents = new Map<string, ClaudeAgent>()
 
@@ -36,10 +46,26 @@ export function createTeamsConversationRegistry(
     getAgent(conversationId) {
       let agent = agents.get(conversationId)
       if (!agent) {
-        agent = createClaudeAgent(apiKey, model, secondBrain, memory, scheduler, skills, ticketing)
+        agent = createClaudeAgent(
+          apiKey,
+          model,
+          secondBrain,
+          memory,
+          scheduler,
+          skills,
+          ticketing,
+          helpdeskEmail,
+          generalEmail,
+          licenseAudit,
+          calendar,
+          extensionFor?.(conversationId)
+        )
         agents.set(conversationId, agent)
       }
       return agent
+    },
+    reset(conversationId) {
+      agents.delete(conversationId)
     }
   }
 }

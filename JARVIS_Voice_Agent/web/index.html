@@ -55,6 +55,15 @@
             aria-pressed="false"
             aria-controls="doc-panel"
           >📎</button>
+          <button
+            type="button"
+            class="toolbar-btn"
+            id="toolbar-files-btn"
+            title="Browse vault files"
+            aria-label="Browse vault files"
+            aria-pressed="false"
+            aria-controls="vault-modal"
+          >📁</button>
         </div>
 
         <div class="tool-panel" id="note-panel" hidden>
@@ -117,6 +126,35 @@
         <button class="talk-button" id="talk-button" disabled>Hold to Talk</button>
         <p class="hint">Hold the button (or press and hold <kbd>Space</kbd>) to speak. Replies are spoken back through your browser.</p>
       </footer>
+
+      <div class="vault-modal" id="vault-modal" hidden role="dialog" aria-modal="true" aria-label="Vault files">
+        <div class="vault-modal-panel">
+          <div class="vault-modal-header">
+            <nav class="vault-breadcrumb" id="vault-breadcrumb" aria-label="Folder path"></nav>
+            <button type="button" class="vault-close" id="vault-close" aria-label="Close file browser">✕</button>
+          </div>
+          <div class="vault-modal-body" id="vault-modal-body">
+            <p class="vault-status" id="vault-status" hidden></p>
+            <ul class="vault-list" id="vault-list"></ul>
+            <div class="vault-file-view" id="vault-file-view" hidden>
+              <div class="vault-file-actions">
+                <button type="button" class="vault-back" id="vault-back">← Back to folder</button>
+                <button type="button" class="vault-edit-btn" id="vault-edit-btn" hidden>✏️ Edit</button>
+              </div>
+              <div class="vault-file-meta" id="vault-file-meta"></div>
+              <div class="vault-file-content" id="vault-file-content"></div>
+              <div class="vault-editor" id="vault-editor" hidden>
+                <textarea class="vault-editor-textarea" id="vault-editor-textarea" spellcheck="false"></textarea>
+                <div class="vault-editor-actions">
+                  <button type="button" class="vault-editor-save" id="vault-editor-save">Save</button>
+                  <button type="button" class="vault-editor-cancel" id="vault-editor-cancel">Cancel</button>
+                </div>
+                <p class="vault-status" id="vault-editor-status" hidden></p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
     </main>
     <script type="module" src="./app.js"></script>
   </body>

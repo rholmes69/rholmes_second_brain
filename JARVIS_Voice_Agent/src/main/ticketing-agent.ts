@@ -1,11 +1,15 @@
 import { createChatClient } from './llm-client'
 import { createToolLoopAgent, ToolCallHandler, ProviderHandler } from './agent-loop'
 import { connectTicketingMcp } from './mcp-client'
+import type { TicketingConfig } from './config'
 
 const SYSTEM_PROMPT = `You are the IT Ticketing subagent for Delta Health Center. You have direct tool
 access to the ticketing system: create_ticket, get_ticket, search_tickets, update_ticket,
-lookup_employee, and list_clinic_sites. Ticket categories are exactly: 'Hardware/Workstation',
-'Software', 'EHR/NextGen', 'Network/Connectivity', 'Telecom' -- never invent other values. Priorities
+lookup_employee, and list_clinic_sites. Ticket categories are admin-managed and change over time:
+if a list_categories tool is available, call it for the current list; otherwise use the exact names
+in create_ticket's description. Never invent a category, and if the backend rejects one, use the
+exact names from its error message. A ticket's category can't be changed after it is created, so
+pick it carefully (dental imaging sensors and Dexis issues go under 'Dexis/Dental'). Priorities
 are 'P1' through 'P4'; statuses are 'open', 'in_progress', 'resolved'. Whenever a ticket needs to
 reference a specific employee (as the requester's real subject, the affected employee, or the
 assigned technician), resolve their exact email with lookup_employee first rather than guessing --
@@ -28,11 +32,9 @@ export interface TicketingAgent {
 export async function createTicketingAgent(
   apiKey: string,
   model: string,
-  pythonPath: string,
-  serverPath: string,
-  apiBaseUrl: string
+  ticketingConfig: TicketingConfig
 ): Promise<TicketingAgent> {
-  const mcp = await connectTicketingMcp(pythonPath, serverPath, apiBaseUrl)
+  const mcp = await connectTicketingMcp(ticketingConfig)
   const chatClient = createChatClient(apiKey, model)
 
   return {

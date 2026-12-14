@@ -604,3 +604,335 @@ kbd {
   border-radius: 4px;
   background: rgba(var(--recessed-rgb), 0.25);
 }
+
+/* --- Vault file browser -------------------------------------------------
+   A full overlay rather than a footer .tool-panel (like note/doc capture) --
+   folder listings and rendered notes need real vertical room to be usable,
+   which the compact footer strip was never designed to give them. */
+.vault-modal {
+  /* Bug fixed 2026-08-17 (verified live): the browser's built-in [hidden]
+     rule sets display:none, but an explicit `display` on an author selector
+     of equal specificity overrides it -- setting `display: flex` directly
+     on .vault-modal defeated the `hidden` attribute entirely, so the modal
+     rendered open (and empty, since JS only populates it on open) from
+     page load, before any click. Defaulting to none here and only
+     switching to flex via :not([hidden]) below keeps the attribute in
+     control, the same trick every hidden-but-flex/grid element needs. */
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(var(--recessed-rgb), 0.6);
+  backdrop-filter: blur(3px);
+}
+.vault-modal:not([hidden]) {
+  display: flex;
+}
+.vault-modal-panel {
+  width: min(640px, 100%);
+  max-height: min(720px, 90vh);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border: 1px solid rgba(var(--cyan-rgb), 0.3);
+  border-radius: 12px;
+  box-shadow: 0 12px 48px rgba(var(--recessed-rgb), 0.5);
+  overflow: hidden;
+}
+.vault-modal-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 10px 10px 16px;
+  border-bottom: 1px solid rgba(var(--cyan-rgb), 0.14);
+  flex: none;
+}
+.vault-breadcrumb {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--text-dim);
+  min-width: 0;
+}
+.vault-breadcrumb button {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--cyan);
+  font-size: 13px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.vault-breadcrumb button:hover {
+  background: rgba(var(--cyan-rgb), 0.12);
+}
+.vault-breadcrumb button:disabled {
+  color: var(--text);
+  cursor: default;
+  background: transparent;
+}
+.vault-breadcrumb .sep {
+  opacity: 0.5;
+}
+.vault-close {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background: transparent;
+  color: var(--text-dim);
+  border: 1px solid rgba(var(--cyan-rgb), 0.2);
+  border-radius: 50%;
+  cursor: pointer;
+  font-size: 13px;
+}
+.vault-close:hover {
+  color: var(--text);
+  border-color: rgba(var(--cyan-rgb), 0.4);
+}
+
+.vault-modal-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px;
+}
+
+.vault-status {
+  margin: 12px;
+  font-size: 13px;
+  color: var(--text-dim);
+  text-align: center;
+}
+.vault-status.err {
+  color: var(--danger);
+}
+
+.vault-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.vault-entry {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  color: var(--text);
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+.vault-entry:hover {
+  background: rgba(var(--cyan-rgb), 0.1);
+}
+.vault-entry-icon {
+  flex: none;
+  width: 20px;
+  text-align: center;
+  opacity: 0.85;
+}
+.vault-entry-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vault-entry-meta {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.vault-file-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.vault-back,
+.vault-edit-btn {
+  appearance: none;
+  border: 1px solid rgba(var(--cyan-rgb), 0.3);
+  background: rgba(var(--cyan-rgb), 0.08);
+  color: var(--cyan);
+  font-size: 12px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.vault-back:hover,
+.vault-edit-btn:hover {
+  background: rgba(var(--cyan-rgb), 0.16);
+}
+
+.vault-file-meta {
+  font-size: 11px;
+  color: var(--text-dim);
+  margin: 0 4px 10px;
+}
+
+.vault-file-content {
+  padding: 4px 4px 12px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--text);
+  word-wrap: break-word;
+}
+/* Plain text / unrendered files -- a monospace block, matching the app's
+   existing "tool"-entry convention for non-prose content. */
+.vault-file-content pre.vault-plain {
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  font-family: "Cascadia Code", "Consolas", monospace;
+  font-size: 12.5px;
+  background: rgba(var(--recessed-rgb), 0.2);
+  border: 1px solid rgba(var(--cyan-rgb), 0.12);
+  border-radius: 8px;
+  padding: 12px;
+  margin: 0;
+}
+.vault-file-content img {
+  max-width: 100%;
+  border-radius: 6px;
+  margin: 8px 0;
+}
+.vault-file-content h1,
+.vault-file-content h2,
+.vault-file-content h3 {
+  color: var(--cyan);
+  line-height: 1.3;
+  margin: 18px 0 8px;
+}
+.vault-file-content h1:first-child,
+.vault-file-content h2:first-child,
+.vault-file-content h3:first-child {
+  margin-top: 0;
+}
+.vault-file-content p {
+  margin: 0 0 12px;
+}
+.vault-file-content ul,
+.vault-file-content ol {
+  margin: 0 0 12px;
+  padding-left: 22px;
+}
+.vault-file-content li {
+  margin: 3px 0;
+}
+.vault-file-content a {
+  color: var(--cyan);
+}
+.vault-file-content blockquote {
+  margin: 0 0 12px;
+  padding: 4px 14px;
+  border-left: 3px solid rgba(var(--cyan-rgb), 0.4);
+  color: var(--text-dim);
+}
+.vault-file-content code {
+  font-family: "Cascadia Code", "Consolas", monospace;
+  font-size: 0.9em;
+  background: rgba(var(--recessed-rgb), 0.3);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+.vault-file-content pre {
+  background: rgba(var(--recessed-rgb), 0.3);
+  border: 1px solid rgba(var(--cyan-rgb), 0.12);
+  border-radius: 8px;
+  padding: 12px;
+  overflow-x: auto;
+  margin: 0 0 12px;
+}
+.vault-file-content pre code {
+  background: none;
+  padding: 0;
+}
+.vault-file-content hr {
+  border: none;
+  border-top: 1px solid rgba(var(--cyan-rgb), 0.14);
+  margin: 16px 0;
+}
+.vault-file-content table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0 0 12px;
+  font-size: 13px;
+}
+.vault-file-content th,
+.vault-file-content td {
+  border: 1px solid rgba(var(--cyan-rgb), 0.14);
+  padding: 6px 9px;
+  text-align: left;
+}
+
+.vault-editor-textarea {
+  width: 100%;
+  min-height: 320px;
+  resize: vertical;
+  padding: 10px 12px;
+  background: rgba(var(--recessed-rgb), 0.3);
+  border: 1px solid rgba(var(--cyan-rgb), 0.25);
+  border-radius: 8px;
+  color: var(--text);
+  font-family: "Cascadia Code", "Consolas", monospace;
+  font-size: 13px;
+  line-height: 1.5;
+  outline: none;
+}
+.vault-editor-textarea:focus {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 2px rgba(var(--cyan-rgb), 0.15);
+}
+.vault-editor-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.vault-editor-save {
+  padding: 9px 18px;
+  background: rgba(var(--cyan-rgb), 0.14);
+  color: var(--cyan);
+  font-weight: 700;
+  letter-spacing: 1px;
+  border: 1px solid rgba(var(--cyan-rgb), 0.4);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.vault-editor-save:hover:not(:disabled) {
+  background: rgba(var(--cyan-rgb), 0.22);
+}
+.vault-editor-save:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.vault-editor-cancel {
+  padding: 9px 18px;
+  background: transparent;
+  color: var(--text-dim);
+  border: 1px solid rgba(var(--tool-rgb), 0.3);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.vault-editor-cancel:hover {
+  color: var(--text);
+  border-color: rgba(var(--tool-rgb), 0.5);
+}

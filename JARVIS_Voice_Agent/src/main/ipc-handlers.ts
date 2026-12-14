@@ -4,6 +4,9 @@ import { SecondBrainAgent } from './second-brain-agent'
 import { MemoryAgent } from './memory-agent'
 import { SchedulerAgent } from './scheduler-agent'
 import { TicketingAgent } from './ticketing-agent'
+import { EmailClient } from './email-client'
+import { LicenseAuditor } from './m365-license-audit'
+import { CalendarClient } from './outlook-calendar'
 import { createClaudeAgent } from './claude-agent'
 import { Skill } from './skills'
 import { transcribeAudio } from './stt'
@@ -33,7 +36,11 @@ export function registerIpcHandlers(
   memory: MemoryAgent,
   scheduler: SchedulerAgent,
   skills: Skill[],
-  ticketing?: TicketingAgent
+  ticketing?: TicketingAgent,
+  helpdeskEmail?: EmailClient,
+  generalEmail?: EmailClient,
+  licenseAudit?: LicenseAuditor,
+  calendar?: CalendarClient
 ): void {
   const agent = createClaudeAgent(
     config.ANTHROPIC_API_KEY,
@@ -42,7 +49,11 @@ export function registerIpcHandlers(
     memory,
     scheduler,
     skills,
-    ticketing
+    ticketing,
+    helpdeskEmail,
+    generalEmail,
+    licenseAudit,
+    calendar
   )
 
   async function runTurn(userText: string): Promise<string> {

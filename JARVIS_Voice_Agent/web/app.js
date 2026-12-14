@@ -63,6 +63,22 @@ const toolbarNoteBtn = document.getElementById('toolbar-note-btn')
 const toolbarDocBtn = document.getElementById('toolbar-doc-btn')
 const notePanel = document.getElementById('note-panel')
 const docPanel = document.getElementById('doc-panel')
+const toolbarFilesBtn = document.getElementById('toolbar-files-btn')
+const vaultModal = document.getElementById('vault-modal')
+const vaultClose = document.getElementById('vault-close')
+const vaultBreadcrumb = document.getElementById('vault-breadcrumb')
+const vaultStatus = document.getElementById('vault-status')
+const vaultList = document.getElementById('vault-list')
+const vaultFileView = document.getElementById('vault-file-view')
+const vaultFileMeta = document.getElementById('vault-file-meta')
+const vaultFileContent = document.getElementById('vault-file-content')
+const vaultBack = document.getElementById('vault-back')
+const vaultEditBtn = document.getElementById('vault-edit-btn')
+const vaultEditor = document.getElementById('vault-editor')
+const vaultEditorTextarea = document.getElementById('vault-editor-textarea')
+const vaultEditorSave = document.getElementById('vault-editor-save')
+const vaultEditorCancel = document.getElementById('vault-editor-cancel')
+const vaultEditorStatus = document.getElementById('vault-editor-status')
 
 // AudioContext is created lazily on the first user gesture so the browser's
 // autoplay policy lets it produce sound.
@@ -538,6 +554,295 @@ docUploadBtn.addEventListener('click', async () => {
   } finally {
     lockUI(false)
   }
+})
+
+// --- Vault file browser (read-only) --------------------------------------
+// Direct filesystem browsing via /api/vault/* (vault-browser.ts) -- no LLM
+// or MCP round-trip involved, see that file's header comment for why.
+
+let vaultCurrentPath = '' // '' = vault root
+let vaultCurrentEntries = [] // cached listing for the current path, so "Back" doesn't need a refetch
+
+function vaultSegments(path) {
+  return path ? path.split('/').filter(Boolean) : []
+}
+
+function renderVaultBreadcrumb(path) {
+  vaultBreadcrumb.textContent = ''
+  const segments = vaultSegments(path)
+
+  const rootBtn = document.createElement('button')
+  rootBtn.type = 'button'
+  rootBtn.textContent = 'Vault'
+  if (segments.length === 0) rootBtn.disabled = true
+  rootBtn.addEventListener('click', () => loadVaultDirectory(''))
+  vaultBreadcrumb.appendChild(rootBtn)
+
+  let built = ''
+  segments.forEach((segment, i) => {
+    built = built ? `${built}/${segment}` : segment
+    const sep = document.createElement('span')
+    sep.className = 'sep'
+    sep.textContent = '/'
+    vaultBreadcrumb.appendChild(sep)
+
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.textContent = segment
+    const target = built
+    if (i === segments.length - 1) btn.disabled = true
+    else btn.addEventListener('click', () => loadVaultDirectory(target))
+    vaultBreadcrumb.appendChild(btn)
+  })
+}
+
+function vaultEntryIcon(entry) {
+  if (entry.type === 'dir') return '📁'
+  const name = entry.name.toLowerCase()
+  if (name.endsWith('.md') || name.endsWith('.markdown')) return '📝'
+  if (/\.(png|jpe?g|gif|webp|svg)$/.test(name)) return '🖼'
+  return '📄'
+}
+
+function formatVaultSize(bytes) {
+  if (bytes == null) return ''
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function renderVaultList(entries) {
+  vaultList.textContent = ''
+  if (entries.length === 0) {
+    vaultStatus.hidden = false
+    vaultStatus.className = 'vault-status'
+    vaultStatus.textContent = 'This folder is empty.'
+    return
+  }
+  vaultStatus.hidden = true
+
+  for (const entry of entries) {
+    const li = document.createElement('li')
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'vault-entry'
+
+    const icon = document.createElement('span')
+    icon.className = 'vault-entry-icon'
+    icon.textContent = vaultEntryIcon(entry)
+    btn.appendChild(icon)
+
+    const name = document.createElement('span')
+    name.className = 'vault-entry-name'
+    name.textContent = entry.name
+    btn.appendChild(name)
+
+    if (entry.type === 'file' && entry.size != null) {
+      const meta = document.createElement('span')
+      meta.className = 'vault-entry-meta'
+      meta.textContent = formatVaultSize(entry.size)
+      btn.appendChild(meta)
+    }
+
+    btn.addEventListener('click', () => {
+      if (entry.type === 'dir') loadVaultDirectory(entry.path)
+      else openVaultFile(entry.path)
+    })
+    li.appendChild(btn)
+    vaultList.appendChild(li)
+  }
+}
+
+async function loadVaultDirectory(path) {
+  vaultFileView.hidden = true
+  vaultList.hidden = false
+  vaultStatus.hidden = true
+  vaultCurrentPath = path
+  renderVaultBreadcrumb(path)
+
+  try {
+    const res = await fetch(`/api/vault/list?path=${encodeURIComponent(path)}`)
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`)
+    vaultCurrentEntries = data.entries
+    renderVaultList(data.entries)
+  } catch (err) {
+    console.error('vault list failed:', err)
+    vaultList.textContent = ''
+    vaultStatus.hidden = false
+    vaultStatus.className = 'vault-status err'
+    vaultStatus.textContent = `⚠ ${err.message}`
+  }
+}
+
+function renderVaultFileBody(data) {
+  vaultFileContent.textContent = ''
+  if (data.kind === 'markdown' && data.html) {
+    // Server-rendered + sanitized (marked + sanitize-html, see
+    // vault-browser.ts) -- the only innerHTML use in this app, and only for
+    // output that's already been through that sanitization pass.
+    vaultFileContent.innerHTML = data.html
+  } else if (data.kind === 'text' && data.text != null) {
+    const pre = document.createElement('pre')
+    pre.className = 'vault-plain'
+    pre.textContent = data.text // textContent, not innerHTML -- plain text is never parsed as markup
+    vaultFileContent.appendChild(pre)
+  } else if (data.kind === 'image') {
+    const img = document.createElement('img')
+    img.src = `/api/vault/raw?path=${encodeURIComponent(data.path)}`
+    img.alt = data.name
+    vaultFileContent.appendChild(img)
+  } else {
+    const p = document.createElement('p')
+    p.className = 'vault-status'
+    p.textContent = data.note || 'No preview available for this file type.'
+    vaultFileContent.appendChild(p)
+  }
+}
+
+// Holds the last-loaded file's full response (path/kind/raw|text/mtime) --
+// the editor reads from this rather than re-fetching when you click Edit,
+// and its mtime is what the save request checks against for the
+// optimistic-concurrency guard.
+let vaultCurrentFileData = null
+
+async function openVaultFile(path) {
+  vaultList.hidden = true
+  vaultFileView.hidden = false
+  vaultFileMeta.textContent = 'Loading…'
+  vaultFileContent.textContent = ''
+  vaultFileContent.hidden = false
+  closeVaultEditor(false) // reset any editor state left over from a previously-open file
+  vaultEditBtn.hidden = true
+  vaultCurrentFileData = null
+
+  let data
+  try {
+    const res = await fetch(`/api/vault/file?path=${encodeURIComponent(path)}`)
+    data = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`)
+    vaultCurrentFileData = data
+    vaultFileMeta.textContent = `${data.name} — ${formatVaultSize(data.size)}`
+    renderVaultFileBody(data)
+    // Editing is only offered for kinds the editor can actually round-trip
+    // as plain text -- images/other (PDF, binary, ...) have no sensible
+    // "raw source" to hand-edit.
+    vaultEditBtn.hidden = !(data.kind === 'markdown' || data.kind === 'text')
+  } catch (err) {
+    console.error('vault file load failed:', err)
+    vaultFileMeta.textContent = data?.name || ''
+    vaultFileContent.textContent = ''
+    const p = document.createElement('p')
+    p.className = 'vault-status err'
+    p.textContent = `⚠ ${err.message}`
+    vaultFileContent.appendChild(p)
+  }
+}
+
+// --- Vault file editor (markdown/text only) -------------------------------
+
+function openVaultEditor() {
+  if (!vaultCurrentFileData) return
+  const source = vaultCurrentFileData.kind === 'markdown' ? vaultCurrentFileData.raw : vaultCurrentFileData.text
+  vaultEditorTextarea.value = source ?? ''
+  vaultEditorStatus.hidden = true
+  vaultEditorStatus.className = 'vault-status'
+  vaultFileContent.hidden = true
+  vaultBack.hidden = true // force Save/Cancel as the only way out while editing, rather than losing a draft to an accidental Back click
+  vaultEditBtn.hidden = true
+  vaultEditor.hidden = false
+  vaultEditorTextarea.focus()
+}
+
+// `confirmIfDirty`: skip the "discard changes?" prompt when this is called
+// as a reset (e.g. opening a different file), not a genuine user cancel.
+function closeVaultEditor(confirmIfDirty = true) {
+  if (vaultEditor.hidden) return
+  const original = vaultCurrentFileData
+    ? (vaultCurrentFileData.kind === 'markdown' ? vaultCurrentFileData.raw : vaultCurrentFileData.text) ?? ''
+    : ''
+  if (confirmIfDirty && vaultEditorTextarea.value !== original) {
+    if (!confirm('Discard your unsaved changes to this file?')) return
+  }
+  vaultEditor.hidden = true
+  vaultFileContent.hidden = false
+  vaultBack.hidden = false
+  if (vaultCurrentFileData) vaultEditBtn.hidden = !(vaultCurrentFileData.kind === 'markdown' || vaultCurrentFileData.kind === 'text')
+}
+
+async function saveVaultEditor() {
+  if (!vaultCurrentFileData) return
+  vaultEditorSave.disabled = true
+  vaultEditorStatus.hidden = false
+  vaultEditorStatus.className = 'vault-status'
+  vaultEditorStatus.textContent = 'Saving…'
+
+  try {
+    const res = await fetch('/api/vault/file', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        path: vaultCurrentFileData.path,
+        content: vaultEditorTextarea.value,
+        expectedMtime: vaultCurrentFileData.mtime
+      })
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`)
+    // Re-fetch rather than render the raw edit locally -- markdown needs a
+    // real server-side re-render (wiki-links, sanitized HTML), and this
+    // also picks up the fresh mtime for the next edit session in one step.
+    vaultEditor.hidden = true
+    vaultBack.hidden = false
+    await openVaultFile(vaultCurrentFileData.path)
+  } catch (err) {
+    console.error('vault file save failed:', err)
+    vaultEditorStatus.className = 'vault-status err'
+    vaultEditorStatus.textContent = `⚠ ${err.message}`
+  } finally {
+    vaultEditorSave.disabled = false
+  }
+}
+
+vaultEditBtn.addEventListener('click', openVaultEditor)
+vaultEditorCancel.addEventListener('click', () => closeVaultEditor(true))
+vaultEditorSave.addEventListener('click', saveVaultEditor)
+
+function openVaultModal() {
+  closePanel(notePanel, toolbarNoteBtn)
+  closePanel(docPanel, toolbarDocBtn)
+  vaultModal.hidden = false
+  toolbarFilesBtn.setAttribute('aria-pressed', 'true')
+  loadVaultDirectory('')
+}
+
+function closeVaultModal() {
+  // Reuses the editor's own dirty-check/confirm -- if there's an unsaved
+  // edit and the user declines to discard it, bail out without closing.
+  if (!vaultEditor.hidden) {
+    const before = vaultEditor.hidden
+    closeVaultEditor(true)
+    if (vaultEditor.hidden === before) return // confirm() was declined
+  }
+  vaultModal.hidden = true
+  toolbarFilesBtn.setAttribute('aria-pressed', 'false')
+}
+
+toolbarFilesBtn.addEventListener('click', () => {
+  if (vaultModal.hidden) openVaultModal()
+  else closeVaultModal()
+})
+vaultClose.addEventListener('click', closeVaultModal)
+vaultModal.addEventListener('click', (e) => {
+  if (e.target === vaultModal) closeVaultModal() // click on the dimmed backdrop, not the panel itself
+})
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !vaultModal.hidden) closeVaultModal()
+})
+vaultBack.addEventListener('click', () => {
+  vaultFileView.hidden = true
+  vaultList.hidden = false
+  renderVaultList(vaultCurrentEntries) // already-fetched listing, no refetch needed
 })
 
 connectEvents()

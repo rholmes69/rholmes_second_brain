@@ -157,6 +157,76 @@ const ticketingConfigSchema = z.object({
   ENTRA_WEB_APP_CLIENT_ID: z.string().min(1, 'ENTRA_WEB_APP_CLIENT_ID is required')
 })
 
+// Remote mode (since 2026-11-04): the ticketing MCP server runs as its own
+// container on VM 103 (it-ticketing-uat), streamable HTTP with a bearer key.
+// Setting TICKETING_MCP_URL selects this mode and makes every field in
+// ticketingConfigSchema above unnecessary (the Entra credentials live on
+// that server). https is enforced so the bearer key never travels in clear
+// text. See mcp-client.ts's connectTicketingMcp.
+const ticketingRemoteConfigSchema = z.object({
+  TICKETING_MCP_URL: z
+    .string()
+    .url('TICKETING_MCP_URL must be a full URL')
+    .refine((value) => value.startsWith('https://'), 'TICKETING_MCP_URL must use https://'),
+  TICKETING_MCP_API_KEY: z.string().min(1, 'TICKETING_MCP_API_KEY is required when TICKETING_MCP_URL is set')
+})
+
+// Email: Jack sends as ithelpdesk@deltahealthcenter.org via Microsoft
+// Graph's application-only Mail.Send permission, client-credentials
+// OAuth2 -- a dedicated Entra app registration, separate from the
+// ticketing and Teams ones (see email-client.ts's header comment on why:
+// the app is scoped, via an Exchange Application Access Policy configured
+// outside this codebase, to only ever send as this one mailbox). Optional
+// like ticketing/Teams -- a missing/invalid value here must not fail-fast
+// the whole app.
+const emailConfigSchema = z.object({
+  EMAIL_TENANT_ID: z.string().min(1, 'EMAIL_TENANT_ID is required'),
+  EMAIL_CLIENT_ID: z.string().min(1, 'EMAIL_CLIENT_ID is required'),
+  EMAIL_CLIENT_SECRET: z.string().min(1, 'EMAIL_CLIENT_SECRET is required'),
+  EMAIL_SENDER_ADDRESS: z.string().min(1, 'EMAIL_SENDER_ADDRESS is required')
+})
+
+// General-purpose email: Jack sends as jackai@deltahealthcenter.org for
+// everything that isn't IT-Helpdesk-ticketing-app correspondence (that
+// still goes out via emailConfigSchema/ithelpdesk@ above). Its own Entra
+// app registration, same "one credential per mailbox" reasoning as
+// email-client.ts's header comment -- the Exchange Application Access
+// Policy scoping it to jackai@ only must be granted outside this codebase
+// before this sender will actually work. Optional like every other
+// integration -- a missing/invalid value here must not fail-fast the whole
+// app, and simply leaves send_email unregistered (see claude-agent.ts).
+const generalEmailConfigSchema = z.object({
+  GENERAL_EMAIL_TENANT_ID: z.string().min(1, 'GENERAL_EMAIL_TENANT_ID is required'),
+  GENERAL_EMAIL_CLIENT_ID: z.string().min(1, 'GENERAL_EMAIL_CLIENT_ID is required'),
+  GENERAL_EMAIL_CLIENT_SECRET: z.string().min(1, 'GENERAL_EMAIL_CLIENT_SECRET is required'),
+  GENERAL_EMAIL_SENDER_ADDRESS: z.string().min(1, 'GENERAL_EMAIL_SENDER_ADDRESS is required')
+})
+
+// License audit: finds Microsoft 365 Business Basic license holders with no
+// recent sign-in activity (m365-license-audit.ts). A separate, dedicated
+// Entra app registration from the email sender (Graph permissions:
+// User.Read.All + AuditLog.Read.All -- read-only directory data, a smaller
+// blast radius than Mail.Send's "send as anyone" risk, but still its own
+// credential rather than folded into another integration's identity).
+// Report-only capability -- see m365-license-audit.ts's header comment.
+const licenseAuditConfigSchema = z.object({
+  LICENSE_AUDIT_TENANT_ID: z.string().min(1, 'LICENSE_AUDIT_TENANT_ID is required'),
+  LICENSE_AUDIT_CLIENT_ID: z.string().min(1, 'LICENSE_AUDIT_CLIENT_ID is required'),
+  LICENSE_AUDIT_CLIENT_SECRET: z.string().min(1, 'LICENSE_AUDIT_CLIENT_SECRET is required')
+})
+
+// Calendar: reads rholmes@deltahealthcenter.org's Outlook calendar via
+// Microsoft Graph's Calendars.Read application permission. Separate,
+// dedicated Entra app registration from every other Graph integration
+// (email, license audit), scoped via an Exchange Application Access
+// Policy to this one mailbox only. Read-only.
+const calendarConfigSchema = z.object({
+  CALENDAR_TENANT_ID: z.string().min(1, 'CALENDAR_TENANT_ID is required'),
+  CALENDAR_CLIENT_ID: z.string().min(1, 'CALENDAR_CLIENT_ID is required'),
+  CALENDAR_CLIENT_SECRET: z.string().min(1, 'CALENDAR_CLIENT_SECRET is required'),
+  CALENDAR_MAILBOX: z.string().min(1, 'CALENDAR_MAILBOX is required')
+})
+
 export type CoreConfig = z.infer<typeof coreConfigSchema>
 export type LlmProvider = z.infer<typeof llmProviderSchema>['LLM_PROVIDER']
 export type OllamaConfig = z.infer<typeof ollamaConfigSchema>
@@ -167,8 +237,14 @@ export type SttProvider = z.infer<typeof sttProviderSchema>['STT_PROVIDER']
 export type WhisperConfig = z.infer<typeof whisperConfigSchema>
 export type DeepgramConfig = z.infer<typeof deepgramConfigSchema>
 export type SchedulerConfig = z.infer<typeof schedulerConfigSchema>
-export type TicketingConfig = z.infer<typeof ticketingConfigSchema>
+export type TicketingConfig =
+  | ({ mode: 'http' } & z.infer<typeof ticketingRemoteConfigSchema>)
+  | ({ mode: 'stdio' } & z.infer<typeof ticketingConfigSchema>)
 export type TeamsConfig = z.infer<typeof teamsConfigSchema>
+export type EmailConfig = z.infer<typeof emailConfigSchema>
+export type GeneralEmailConfig = z.infer<typeof generalEmailConfigSchema>
+export type LicenseAuditConfig = z.infer<typeof licenseAuditConfigSchema>
+export type CalendarConfig = z.infer<typeof calendarConfigSchema>
 
 let cachedCoreConfig: CoreConfig | undefined
 let cachedOllamaConfig: OllamaConfig | undefined
@@ -179,6 +255,10 @@ let cachedDeepgramConfig: DeepgramConfig | undefined
 let cachedSchedulerConfig: SchedulerConfig | undefined
 let cachedTicketingConfig: TicketingConfig | undefined
 let cachedTeamsConfig: TeamsConfig | undefined
+let cachedEmailConfig: EmailConfig | undefined
+let cachedGeneralEmailConfig: GeneralEmailConfig | undefined
+let cachedLicenseAuditConfig: LicenseAuditConfig | undefined
+let cachedCalendarConfig: CalendarConfig | undefined
 
 function reportAndExit(error: z.ZodError): never {
   const issues = error.issues.map((issue) => `  - ${issue.path.join('.')}: ${issue.message}`).join('\n')
@@ -308,11 +388,79 @@ export function loadTeamsConfig(): TeamsConfig {
  */
 export function loadTicketingConfig(): TicketingConfig {
   if (cachedTicketingConfig) return cachedTicketingConfig
-  const result = ticketingConfigSchema.safeParse(process.env)
+  const remote = Boolean(process.env.TICKETING_MCP_URL)
+  const result = remote ? ticketingRemoteConfigSchema.safeParse(process.env) : ticketingConfigSchema.safeParse(process.env)
   if (!result.success) {
     const issues = result.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join(', ')
     throw new Error(`Ticketing config invalid or incomplete (${issues})`)
   }
-  cachedTicketingConfig = result.data
+  cachedTicketingConfig = { mode: remote ? 'http' : 'stdio', ...result.data } as TicketingConfig
   return cachedTicketingConfig
+}
+
+/**
+ * Validates email-sending config. Same graceful-degradation shape as
+ * loadTicketingConfig -- throws instead of failing fast, so the composition
+ * root can skip wiring up send_email while the rest of Jack keeps running.
+ */
+export function loadEmailConfig(): EmailConfig {
+  if (cachedEmailConfig) return cachedEmailConfig
+  const result = emailConfigSchema.safeParse(process.env)
+  if (!result.success) {
+    const issues = result.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join(', ')
+    throw new Error(`Email config invalid or incomplete (${issues})`)
+  }
+  cachedEmailConfig = result.data
+  return cachedEmailConfig
+}
+
+/**
+ * Validates general-purpose (jackai@) email config. Same graceful-
+ * degradation shape as loadEmailConfig -- throws instead of failing fast,
+ * so the composition root can skip wiring up send_email while ithelpdesk@
+ * sending (and everything else) keeps working.
+ */
+export function loadGeneralEmailConfig(): GeneralEmailConfig {
+  if (cachedGeneralEmailConfig) return cachedGeneralEmailConfig
+  const result = generalEmailConfigSchema.safeParse(process.env)
+  if (!result.success) {
+    const issues = result.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join(', ')
+    throw new Error(`General email config invalid or incomplete (${issues})`)
+  }
+  cachedGeneralEmailConfig = result.data
+  return cachedGeneralEmailConfig
+}
+
+/**
+ * Validates license-audit config. Same graceful-degradation shape as
+ * loadEmailConfig/loadTicketingConfig -- throws instead of failing fast, so
+ * the composition root can skip wiring up find_unused_licenses while the
+ * rest of Jack keeps running.
+ */
+export function loadLicenseAuditConfig(): LicenseAuditConfig {
+  if (cachedLicenseAuditConfig) return cachedLicenseAuditConfig
+  const result = licenseAuditConfigSchema.safeParse(process.env)
+  if (!result.success) {
+    const issues = result.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join(', ')
+    throw new Error(`License audit config invalid or incomplete (${issues})`)
+  }
+  cachedLicenseAuditConfig = result.data
+  return cachedLicenseAuditConfig
+}
+
+/**
+ * Validates calendar-read config. Same graceful-degradation shape as
+ * loadLicenseAuditConfig/loadEmailConfig -- throws instead of failing
+ * fast, so the composition root can skip wiring up calendar reading while
+ * the rest of Jack keeps running.
+ */
+export function loadCalendarConfig(): CalendarConfig {
+  if (cachedCalendarConfig) return cachedCalendarConfig
+  const result = calendarConfigSchema.safeParse(process.env)
+  if (!result.success) {
+    const issues = result.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join(', ')
+    throw new Error(`Calendar config invalid or incomplete (${issues})`)
+  }
+  cachedCalendarConfig = result.data
+  return cachedCalendarConfig
 }

@@ -9,3 +9,9 @@ python/__pycache__/
 *.tsbuildinfo
 memory/
 scheduler/
+data/
+
+# Local backups (secrets in .env copies; data snapshots)
+.env.bak*
+.backup-*/
+__pycache__/

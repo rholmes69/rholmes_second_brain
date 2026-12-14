@@ -26,7 +26,9 @@ export function createToolLoopAgent(
   // fresh on each call, so a thunk stays current without polluting the
   // conversation history.
   systemPrompt: string | (() => string),
-  tools: Anthropic.Tool[],
+  // A fixed list, or a thunk re-evaluated per request (manager-mode tools
+  // appear only while a chat is in manager mode -- added 2026-12-14).
+  tools: Anthropic.Tool[] | (() => Anthropic.Tool[]),
   callTool: (name: string, input: unknown) => Promise<string>
 ): ToolLoopAgent {
   const history: Anthropic.MessageParam[] = []
@@ -38,7 +40,7 @@ export function createToolLoopAgent(
       while (true) {
         const response = await chatClient.create({
           system: typeof systemPrompt === 'function' ? systemPrompt() : systemPrompt,
-          tools,
+          tools: typeof tools === 'function' ? tools() : tools,
           messages: history
         })
         onProvider?.(response.provider)
