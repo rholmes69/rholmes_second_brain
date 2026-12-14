@@ -6,6 +6,11 @@ export interface ConverseResult {
   audio: ArrayBuffer
 }
 
+export interface TextConverseResult {
+  responseText: string
+  audio: ArrayBuffer
+}
+
 export interface ToolCallInfo {
   name: string
   input: unknown
@@ -18,7 +23,7 @@ export interface TranscriptEntry {
 
 export interface JarvisApi {
   converse: (audio: ArrayBuffer) => Promise<ConverseResult>
-  converseText: (text: string) => Promise<string>
+  converseText: (text: string) => Promise<TextConverseResult>
   onState: (callback: (state: VoiceState) => void) => void
   onToolCall: (callback: (info: ToolCallInfo) => void) => void
   onTranscriptEntry: (callback: (entry: TranscriptEntry) => void) => void

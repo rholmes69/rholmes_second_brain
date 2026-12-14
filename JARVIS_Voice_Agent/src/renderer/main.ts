@@ -22,7 +22,9 @@ window.jarvis.onReady(() => {
   talkButton.textContent = 'Hold to Talk'
 })
 
-// M2 scaffold: text input stands in for the mic until M3.
+// Text input stands in for the mic until M3. It runs the full pipeline,
+// including speaking the reply -- so it plays the returned audio through the
+// same AudioPlayback/visualizer path the push-to-talk flow uses below.
 const textForm = document.getElementById('text-input-form') as HTMLFormElement
 const textInput = document.getElementById('text-input') as HTMLInputElement
 
@@ -32,10 +34,29 @@ textForm.addEventListener('submit', (event) => {
   if (!text) return
   textInput.value = ''
   textInput.disabled = true
-  window.jarvis.converseText(text).finally(() => {
-    textInput.disabled = false
-    textInput.focus()
-  })
+
+  window.jarvis
+    .converseText(text)
+    .then(async (result) => {
+      if (result.audio.byteLength > 0) {
+        visualizer.attachAnalyser(playback.getAnalyser())
+        await playback.play(result.audio, () => {
+          visualizer.attachAnalyser(undefined)
+          visualizer.setState('idle')
+        })
+      } else {
+        console.warn('jarvis:converse-text returned no audio -- TTS likely failed; see main-process console.')
+        visualizer.setState('idle')
+      }
+    })
+    .catch((error) => {
+      console.error('jarvis:converse-text failed:', error)
+      visualizer.setState('idle')
+    })
+    .finally(() => {
+      textInput.disabled = false
+      textInput.focus()
+    })
 })
 
 // Push-to-talk mic input.

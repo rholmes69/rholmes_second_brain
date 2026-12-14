@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
-import { mkdir, readFile, appendFile, access } from 'fs/promises'
+import { mkdir, readFile, writeFile, appendFile, access } from 'fs/promises'
 import { join } from 'path'
 
 const MEMORY_DIR = join(__dirname, '../../memory')
@@ -34,16 +34,59 @@ async function ensureShortTermFile(): Promise<void> {
   }
 }
 
-export async function rememberShortTerm(note: string): Promise<string> {
+// Matches one entry line: "- **<timestamp>** (expires <timestamp>) -- <note>"
+// -- the "(expires ...)" clause is optional, matching the pre-existing
+// (permanent, no TTL) entry format exactly when omitted.
+const ENTRY_RE = /^- \*\*([^*]+)\*\*(?: \(expires ([^)]+)\))? -- (.*)$/
+
+/**
+ * Saves a short-term note. Optional `ttlMinutes` makes the entry genuinely
+ * expiring -- purged automatically the next time recallShortTerm runs, past
+ * that many minutes from now. Without it, behaves exactly as before
+ * (permanent until manually cleared), so existing callers are unaffected.
+ * Added for the employee-phone-lookup feature (1-hour cache of a vault hit)
+ * but general-purpose: any short-term note can opt into a TTL.
+ */
+export async function rememberShortTerm(note: string, ttlMinutes?: number): Promise<string> {
   await ensureShortTermFile()
-  const timestamp = new Date().toISOString()
-  await appendFile(SHORT_TERM_PATH, `\n- **${timestamp}** -- ${note}\n`)
-  return 'Saved to short-term memory.'
+  const now = new Date()
+  const expiresClause = ttlMinutes
+    ? ` (expires ${new Date(now.getTime() + ttlMinutes * 60_000).toISOString()})`
+    : ''
+  await appendFile(SHORT_TERM_PATH, `\n- **${now.toISOString()}**${expiresClause} -- ${note}\n`)
+  return ttlMinutes ? `Saved to short-term memory (expires in ${ttlMinutes} minutes).` : 'Saved to short-term memory.'
 }
 
+/**
+ * Reads back short-term memory, first purging any entries whose TTL has
+ * passed -- "session-scoped... not a durable record" was already the stated
+ * intent (see the file header above), this just actually enforces it for
+ * entries that opted into a TTL. Entries without an expiry are untouched,
+ * exactly like before.
+ */
 export async function recallShortTerm(): Promise<string> {
   await ensureShortTermFile()
-  return readFile(SHORT_TERM_PATH, 'utf-8')
+  const raw = await readFile(SHORT_TERM_PATH, 'utf-8')
+  const now = Date.now()
+
+  const lines = raw.split('\n')
+  let purgedAny = false
+  const kept = lines.filter((line) => {
+    const match = line.match(ENTRY_RE)
+    if (!match) return true // header/blank/non-entry lines pass through untouched
+    const [, , expires] = match
+    if (!expires) return true // no TTL -- permanent, as before
+    const stillValid = new Date(expires).getTime() > now
+    if (!stillValid) purgedAny = true
+    return stillValid
+  })
+
+  if (purgedAny) {
+    const cleaned = kept.join('\n')
+    await writeFile(SHORT_TERM_PATH, cleaned, 'utf-8')
+    return cleaned
+  }
+  return raw
 }
 
 let db: DatabaseSync | undefined

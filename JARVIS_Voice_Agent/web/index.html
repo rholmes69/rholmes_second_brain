@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; connect-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; media-src 'self' blob: data:;"
+    />
+    <title>J.A.C.K. — Web</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <main class="hud">
+      <header class="hud-header">
+        <span class="hud-title" title="Named after Jack Geiger, co-founder of Delta Health Center">J.A.C.K.</span>
+        <span class="hud-subtitle">Second Brain Interface — Web</span>
+        <span class="model-badge" id="model-badge" data-provider="anthropic" title="Which model answered the last turn">CLAUDE</span>
+        <div class="theme-toggle" id="theme-toggle" role="group" aria-label="Theme">
+          <button type="button" class="theme-btn" data-theme-choice="light" title="Light theme" aria-label="Light theme">☀</button>
+          <button type="button" class="theme-btn" data-theme-choice="system" title="Match system theme" aria-label="System theme">🖥</button>
+          <button type="button" class="theme-btn" data-theme-choice="dark" title="Dark theme" aria-label="Dark theme">🌙</button>
+        </div>
+        <span class="conn" id="conn" data-connected="false" title="event stream">●</span>
+      </header>
+
+      <section class="hud-core">
+        <div class="state-ring" id="state-ring" data-state="idle">
+          <div class="state-ring-pulse"></div>
+          <div class="state-ring-inner"></div>
+        </div>
+        <div class="state-label" id="state-label">IDLE</div>
+        <canvas class="waveform" id="waveform" width="280" height="44"></canvas>
+      </section>
+
+      <section class="transcript" id="transcript" aria-live="polite"></section>
+
+      <footer class="hud-footer">
+        <div class="toolbar" id="toolbar" role="toolbar" aria-label="Vault actions">
+          <button
+            type="button"
+            class="toolbar-btn"
+            id="toolbar-note-btn"
+            title="Paste a note into the vault"
+            aria-label="Paste a note into the vault"
+            aria-pressed="false"
+            aria-controls="note-panel"
+          >📝</button>
+          <button
+            type="button"
+            class="toolbar-btn"
+            id="toolbar-doc-btn"
+            title="Upload a document to the vault"
+            aria-label="Upload a document to the vault"
+            aria-pressed="false"
+            aria-controls="doc-panel"
+          >📎</button>
+          <button
+            type="button"
+            class="toolbar-btn"
+            id="toolbar-files-btn"
+            title="Browse vault files"
+            aria-label="Browse vault files"
+            aria-pressed="false"
+            aria-controls="vault-modal"
+          >📁</button>
+        </div>
+
+        <div class="tool-panel" id="note-panel" hidden>
+          <textarea
+            class="note-text"
+            id="note-text"
+            rows="4"
+            placeholder="Paste or type text to file into your vault…"
+          ></textarea>
+          <div class="note-row">
+            <input
+              class="note-target"
+              id="note-target"
+              type="text"
+              value="LLM Wiki"
+              placeholder="Target note"
+              autocomplete="off"
+            />
+            <button class="note-save" id="note-save" type="button">Save to Vault</button>
+          </div>
+          <p class="note-status" id="note-status" aria-live="polite"></p>
+        </div>
+
+        <div class="tool-panel" id="doc-panel" hidden>
+          <label class="doc-drop" id="doc-drop">
+            <input
+              type="file"
+              id="doc-file"
+              hidden
+              accept=".pdf,.docx,.pptx,.xlsx,.odt,.odp,.ods,.rtf,.html,.htm,.epub,.md,.markdown,.txt,.csv,.json"
+            />
+            <span id="doc-drop-label">Choose a file — or drop it here</span>
+          </label>
+          <div class="note-row">
+            <input
+              class="note-target"
+              id="doc-target"
+              type="text"
+              value="Inbox"
+              placeholder="Target folder"
+              autocomplete="off"
+            />
+            <button class="note-save" id="doc-upload-btn" type="button" disabled>Import</button>
+          </div>
+          <p class="note-status" id="doc-status" aria-live="polite"></p>
+          <p class="hint">PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), plus RTF/ODF/EPUB/text. Text is extracted into a note.</p>
+        </div>
+
+        <form class="text-input-row" id="text-input-form">
+          <input
+            class="text-input"
+            id="text-input"
+            type="text"
+            placeholder="Type a query…"
+            autocomplete="off"
+            disabled
+          />
+          <button class="text-input-submit" id="send-button" type="submit" disabled>Send</button>
+        </form>
+        <button class="talk-button" id="talk-button" disabled>Hold to Talk</button>
+        <p class="hint">Hold the button (or press and hold <kbd>Space</kbd>) to speak. Replies are spoken back through your browser.</p>
+      </footer>
+
+      <div class="vault-modal" id="vault-modal" hidden role="dialog" aria-modal="true" aria-label="Vault files">
+        <div class="vault-modal-panel">
+          <div class="vault-modal-header">
+            <nav class="vault-breadcrumb" id="vault-breadcrumb" aria-label="Folder path"></nav>
+            <button type="button" class="vault-close" id="vault-close" aria-label="Close file browser">✕</button>
+          </div>
+          <div class="vault-modal-body" id="vault-modal-body">
+            <p class="vault-status" id="vault-status" hidden></p>
+            <ul class="vault-list" id="vault-list"></ul>
+            <div class="vault-file-view" id="vault-file-view" hidden>
+              <div class="vault-file-actions">
+                <button type="button" class="vault-back" id="vault-back">← Back to folder</button>
+                <button type="button" class="vault-edit-btn" id="vault-edit-btn" hidden>✏️ Edit</button>
+              </div>
+              <div class="vault-file-meta" id="vault-file-meta"></div>
+              <div class="vault-file-content" id="vault-file-content"></div>
+              <div class="vault-editor" id="vault-editor" hidden>
+                <textarea class="vault-editor-textarea" id="vault-editor-textarea" spellcheck="false"></textarea>
+                <div class="vault-editor-actions">
+                  <button type="button" class="vault-editor-save" id="vault-editor-save">Save</button>
+                  <button type="button" class="vault-editor-cancel" id="vault-editor-cancel">Cancel</button>
+                </div>
+                <p class="vault-status" id="vault-editor-status" hidden></p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

@@ -1,5 +1,5 @@
 import { GoogleGenAI, Modality } from '@google/genai'
-import { loadGeminiConfig } from './config'
+import { loadGeminiConfig, loadElevenLabsConfig, loadTtsProvider } from './config'
 
 let client: GoogleGenAI | undefined
 
@@ -31,8 +31,8 @@ function pcmToWav(pcm: Buffer, sampleRate = 24000, channels = 1, bitsPerSample =
   return Buffer.concat([header, pcm])
 }
 
-/** Synthesizes speech for the final response text via the Gemini API (no GCP billing/service account needed). */
-export async function synthesizeSpeech(text: string): Promise<Buffer> {
+/** Gemini TTS: returns raw PCM wrapped in a WAV header (no GCP billing/service account needed). */
+async function synthesizeWithGemini(text: string): Promise<Buffer> {
   const config = loadGeminiConfig()
   const response = await getClient(config.GEMINI_API_KEY).models.generateContent({
     model: config.TTS_MODEL,
@@ -48,4 +48,36 @@ export async function synthesizeSpeech(text: string): Promise<Buffer> {
   const base64Audio = response.data
   if (!base64Audio) throw new Error('Gemini TTS returned no audio content')
   return pcmToWav(Buffer.from(base64Audio, 'base64'))
+}
+
+/**
+ * ElevenLabs TTS: returns MP3 bytes directly (both the browser and Electron
+ * players decode MP3 natively, so no WAV wrapping is needed). Uses the global
+ * fetch -- no SDK dependency.
+ */
+async function synthesizeWithElevenLabs(text: string): Promise<Buffer> {
+  const config = loadElevenLabsConfig()
+  const url = `https://api.elevenlabs.io/v1/text-to-speech/${config.ELEVENLABS_VOICE_ID}?output_format=mp3_44100_128`
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'xi-api-key': config.ELEVENLABS_API_KEY,
+      'Content-Type': 'application/json',
+      Accept: 'audio/mpeg'
+    },
+    body: JSON.stringify({ text, model_id: config.ELEVENLABS_MODEL })
+  })
+
+  if (!response.ok) {
+    const detail = await response.text().catch(() => '')
+    throw new Error(`ElevenLabs TTS failed: ${response.status} ${detail}`)
+  }
+  return Buffer.from(await response.arrayBuffer())
+}
+
+/** Synthesizes speech for the final response text via the configured TTS provider. */
+export async function synthesizeSpeech(text: string): Promise<Buffer> {
+  return loadTtsProvider() === 'elevenlabs'
+    ? synthesizeWithElevenLabs(text)
+    : synthesizeWithGemini(text)
 }
